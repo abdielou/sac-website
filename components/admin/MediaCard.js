@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useState } from 'react'
+import { PROVIDER_LABELS } from '@/lib/video-sources'
 
 /**
  * Format a date string to locale date.
@@ -70,6 +71,15 @@ export default function MediaCard({ media, canManage = true, onEdit, onDelete })
               />
             </svg>
           </div>
+        )}
+        {media.videoUrl && (
+          <span
+            className={`absolute top-2 left-2 px-2 py-0.5 text-[11px] font-semibold rounded text-white ${
+              media.provider === 'facebook' ? 'bg-blue-600' : 'bg-red-600'
+            }`}
+          >
+            {PROVIDER_LABELS[media.provider] || 'Enlace'}
+          </span>
         )}
       </div>
 

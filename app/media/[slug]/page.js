@@ -55,7 +55,7 @@ export default async function MediaPage({ params }) {
   return (
     <LayoutWrapper>
       <div className="max-w-4xl mx-auto py-8">
-        <MediaPlayer url={`/media/${entry.slug}`} />
+        <MediaPlayer url={`/media/${entry.slug}`} videoUrl={entry.videoUrl || null} />
 
         <div className="mt-6">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{entry.title}</h1>

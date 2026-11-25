@@ -1,14 +1,43 @@
 'use client'
 
 import { useState } from 'react'
+import ExternalVideo from '@/components/ExternalVideo'
 
-export default function MediaPlayer({ url }) {
+/**
+ * Player for a `/media/<slug>` entry.
+ *
+ * An entry is an uploaded file (streamed from S3) or a video on an external
+ * source such as YouTube or Facebook. The media page knows which one and
+ * passes `videoUrl`. A blog post passes only the entry URL. In that case the
+ * stream request fails for an external entry, and the player then reads the
+ * entry metadata to find the video URL.
+ */
+export default function MediaPlayer({ url, videoUrl = null }) {
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [externalUrl, setExternalUrl] = useState(videoUrl)
 
   // Extract slug from /media/slug
-  const slug = url.replace(/^\/media\//, '').replace(/\/$/, '')
+  const slug = url.replace(/^.*\/media\//, '').replace(/\/$/, '')
   const streamUrl = `/api/media/${slug}/stream`
+
+  const handleVideoError = async () => {
+    try {
+      const res = await fetch(`/api/media/${slug}/meta`)
+      const meta = res.ok ? await res.json() : null
+      if (meta?.videoUrl) {
+        setExternalUrl(meta.videoUrl)
+        return
+      }
+    } catch {
+      /* fall through to the error state */
+    }
+    setError(true)
+  }
+
+  if (externalUrl) {
+    return <ExternalVideo url={externalUrl} />
+  }
 
   if (error) {
     return (
@@ -41,7 +70,7 @@ export default function MediaPlayer({ url }) {
         src={streamUrl}
         className={`w-full aspect-video ${loading ? 'hidden' : ''}`}
         onCanPlay={() => setLoading(false)}
-        onError={() => setError(true)}
+        onError={() => void handleVideoError()}
       />
     </div>
   )

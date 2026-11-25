@@ -14,6 +14,7 @@ export async function GET(request, { params }) {
     title: entry.title,
     description: entry.description || null,
     thumbnail: entry.thumbnail || null,
+    videoUrl: entry.videoUrl || null,
     publishedAt: entry.publishedAt,
   })
 }
