@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server'
 import { getMediaIndex, putMediaEntry } from '../../../../lib/media-s3'
 import { checkPermission, checkReadAccess } from '../../../../lib/api-permissions'
 import { Actions } from '../../../../lib/permissions'
+import { fetchYouTubeTitle } from '../../../../lib/youtube'
+import { parseMediaVideoUrl, externalVideoPoster } from '../../../../lib/video-sources'
 import { revalidatePath } from 'next/cache'
 
 /**
@@ -100,7 +102,10 @@ export const GET = auth(async function GET(req) {
 /**
  * POST /api/admin/media
  *
- * Body: { title (required), description, s3Key, thumbnail, duration }
+ * Body: { title, description, s3Key | videoUrl, thumbnail, duration }
+ *
+ * `videoUrl` is a link to a video on YouTube or Facebook. `title` is optional
+ * only for a YouTube link.
  */
 export const POST = auth(async function POST(req) {
   if (!req.auth) {
@@ -118,27 +123,58 @@ export const POST = auth(async function POST(req) {
   try {
     const body = await req.json()
 
-    if (!body.title || !body.title.trim()) {
-      return NextResponse.json({ error: 'El titulo es requerido' }, { status: 400 })
+    // The video source is an uploaded file (s3Key) or a link to a video on
+    // an external source (videoUrl).
+    const videoUrl = typeof body.videoUrl === 'string' ? body.videoUrl.trim() : ''
+    const external = videoUrl ? parseMediaVideoUrl(videoUrl) : null
+
+    if (videoUrl && !external) {
+      return NextResponse.json(
+        { error: 'El enlace no es valido. Usa un enlace de YouTube o Facebook.' },
+        { status: 400 }
+      )
     }
 
-    if (!body.s3Key || !body.s3Key.trim()) {
+    if (!external && (!body.s3Key || !body.s3Key.trim())) {
       return NextResponse.json({ error: 'El archivo de video es requerido' }, { status: 400 })
     }
 
+    // YouTube supplies a title with no API key. Other sources do not.
+    let title = typeof body.title === 'string' ? body.title.trim() : ''
+    if (!title && external?.provider === 'youtube') {
+      title = (await fetchYouTubeTitle(external.id)) || ''
+      if (!title) {
+        return NextResponse.json(
+          {
+            error:
+              'No se pudo obtener el titulo de YouTube. Verifica que el video sea publico o escribe un titulo.',
+          },
+          { status: 400 }
+        )
+      }
+    }
+
+    if (!title) {
+      return NextResponse.json({ error: 'El titulo es requerido' }, { status: 400 })
+    }
+
     // Generate slug
-    const baseSlug = slugify(body.title.trim())
+    const baseSlug = slugify(title) || 'video'
     const index = await getMediaIndex()
     const existingSlugs = index.media.map((m) => m.slug)
     const slug = await uniqueSlug(baseSlug, existingSlugs)
 
     // Build entry
+    const source = external
+      ? { videoUrl, provider: external.provider }
+      : { s3Key: body.s3Key.trim() }
+
     const entry = {
       slug,
-      title: body.title.trim(),
+      title,
       description: body.description?.trim() || null,
-      s3Key: body.s3Key.trim(),
-      thumbnail: body.thumbnail?.trim() || null,
+      ...source,
+      thumbnail: body.thumbnail?.trim() || externalVideoPoster(external),
       duration: body.duration || null,
       publishedAt: body.publishedAt || new Date().toISOString(),
     }

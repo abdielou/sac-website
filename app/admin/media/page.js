@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react'
 import PermissionGate from '@/components/admin/PermissionGate'
 import MediaCard from '@/components/admin/MediaCard'
 import MediaUploadZone from '@/components/admin/MediaUploadZone'
+import MediaLinkForm from '@/components/admin/MediaLinkForm'
 import MediaEditModal from '@/components/admin/MediaEditModal'
 import { SkeletonCard } from '@/components/admin/SkeletonCard'
 
@@ -230,6 +231,7 @@ function MediaContent() {
       {canManage && (
         <div className="mb-8">
           <MediaUploadZone uploadUrl="/api/admin/media/upload" accept="video/*,image/*" />
+          <MediaLinkForm />
         </div>
       )}
 

@@ -22,6 +22,11 @@ export async function GET(request, { params }) {
     return NextResponse.json({ error: 'Video no encontrado' }, { status: 404 })
   }
 
+  // An external entry has no file to stream. The player uses the embed for it.
+  if (!entry.s3Key) {
+    return NextResponse.json({ error: 'Este video no tiene un archivo' }, { status: 404 })
+  }
+
   const s3 = getS3Client()
   const bucket = getBucket()
   const range = request.headers.get('range')

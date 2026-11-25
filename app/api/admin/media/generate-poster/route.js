@@ -74,6 +74,13 @@ export const POST = auth(async function POST(req) {
     return NextResponse.json({ entry })
   }
 
+  if (!entry.s3Key) {
+    return NextResponse.json(
+      { error: 'Este video es un enlace externo. Sube una imagen para cambiar la miniatura.' },
+      { status: 400 }
+    )
+  }
+
   const bucket = getBucket()
   if (!bucket) {
     return NextResponse.json(
