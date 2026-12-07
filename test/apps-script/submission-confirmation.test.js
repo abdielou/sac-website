@@ -396,4 +396,32 @@ describe('doPost actions', () => {
   })
 })
 
+describe('confirmation lock fallback', () => {
+  it('uses the script lock when there is no document lock', () => {
+    const loaded = loadCreateUser()
+    loaded.lockService.getDocumentLock.mockReturnValue(null)
+    const wb = pendingWorkbook(loaded.ctx)
+
+    const token = submitAndGetToken(loaded, wb)
+    const result = loaded.ctx.confirmSubmission(wb.spreadsheet, token)
+
+    expect(result).toEqual({ status: 'confirmed' })
+    expect(loaded.lockService.getScriptLock).toHaveBeenCalledTimes(2)
+    expect(loaded.lock.waitLock).toHaveBeenCalledTimes(2)
+    expect(loaded.lock.releaseLock).toHaveBeenCalledTimes(2)
+    expect(loaded.logs.filter((l) => l.includes('script lock')).length).toBe(2)
+  })
+
+  it('throws when there is no lock at all', () => {
+    const loaded = loadCreateUser()
+    loaded.lockService.getDocumentLock.mockReturnValue(null)
+    loaded.lockService.getScriptLock.mockReturnValue(null)
+    const wb = pendingWorkbook(loaded.ctx)
+
+    expect(() => submit(loaded.ctx, wb, 2)).toThrow(
+      'No lock available for the submission confirmation'
+    )
+  })
+})
+
 module.exports = { tokenFrom, rawValue, confirmedColumns, CONFIRM_HEADERS, CLEAN_HEADERS }

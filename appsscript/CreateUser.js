@@ -3227,11 +3227,24 @@ function notifyConfirmLimitReached(nowMs) {
   sendTemplatedEmail('SUBMISSION_CONFIRMATION_LIMIT_REACHED', { limit: CONFIRM_LIMIT_GLOBAL })
 }
 
+// The document lock, not the script lock: the payment scan holds the script
+// lock for minutes, and a confirmation must not wait for it. getDocumentLock()
+// returns null outside a containing document context. Then use the script lock.
+function getConfirmationLock() {
+  const documentLock = lockService.getDocumentLock()
+  if (documentLock) return documentLock
+  const scriptLock = lockService.getScriptLock()
+  if (scriptLock) {
+    logger.log('No document lock for the submission confirmation: using the script lock')
+    return scriptLock
+  }
+  throw new Error('No lock available for the submission confirmation')
+}
+
 // Form trigger path: keep the row in RAW and email a confirmation link.
 function startSubmissionConfirmation(spreadsheet, rawSheet, row) {
-  // The document lock serializes the limit check and the writes. The script lock
-  // is not used: the payment scan holds it for minutes.
-  const lock = lockService.getDocumentLock()
+  // The lock serializes the limit check and the writes.
+  const lock = getConfirmationLock()
   lock.waitLock(30000)
   try {
     return startSubmissionConfirmationLocked(spreadsheet, rawSheet, row)
@@ -3358,9 +3371,7 @@ function getSubmission(spreadsheet, token) {
 
 function confirmSubmission(spreadsheet, token) {
   if (!isValidConfirmToken(token)) return { status: 'not_found' }
-  // The document lock, not the script lock: the payment scan holds the script
-  // lock for minutes, and a confirmation must not wait for it.
-  const lock = lockService.getDocumentLock()
+  const lock = getConfirmationLock()
   lock.waitLock(30000)
   try {
     const rawSheet = spreadsheet.getSheetByName('RAW')
