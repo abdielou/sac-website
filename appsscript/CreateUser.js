@@ -1778,7 +1778,27 @@ function handle_sheetIsEdited(e, services) {
 
 function handle_onEditRAW(e, services) {
   if (services) setupServices(services)
+  if (isConfirmColumnsOnlyEdit(e.range)) {
+    logger.log(`Edit of confirm columns in RAW row ${e.range.getRow()} ignored: row not processed`)
+    return
+  }
   return handleFormSubmission(e)
+}
+
+// An admin who changes the status or the hash of a suspect row must not merge
+// it into CLEAN. Only an edit of a data column processes the row.
+function isConfirmColumnsOnlyEdit(range) {
+  const sheet = range.getSheet()
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0]
+  const confirmCols = CONFIRM_COLUMNS.map((name) => findHeaderIndex(headers, name) + 1).filter(
+    (col) => col > 0
+  )
+  const first = range.getColumn()
+  const last = first + range.getNumColumns() - 1
+  for (let col = first; col <= last; col++) {
+    if (confirmCols.indexOf(col) === -1) return false
+  }
+  return true
 }
 
 function handle_onEditCLEAN(e, services) {

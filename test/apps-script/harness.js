@@ -89,6 +89,8 @@ class FakeSheet {
     const sheet = this
     const range = {
       getRow: () => row,
+      getColumn: () => col,
+      getNumColumns: () => numCols,
       getSheet: () => sheet,
       getValue: () => sheet.cell(row, col),
       setValue: (value) => {

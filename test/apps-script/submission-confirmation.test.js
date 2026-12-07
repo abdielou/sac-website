@@ -436,6 +436,41 @@ describe('manual_reprocessRawSheet', () => {
   })
 })
 
+describe('handle_onEditRAW', () => {
+  function editWorkbook() {
+    const wb = makeWorkbook({
+      raw: [[...rawRow(), ...confirmedColumns('PENDING', Date.now())]],
+    })
+    wb.raw.rows[0].push(...CONFIRM_HEADERS)
+    return wb
+  }
+
+  it('does not process the row when the edit covers only confirm columns', () => {
+    const { ctx, services } = loadCreateUser()
+    const wb = editWorkbook()
+    const statusCol = rawCol(wb.raw, 'confirm_status') + 1
+    wb.raw.rows[1][statusCol - 1] = 'SUPERSEDED'
+
+    ctx.handle_onEditRAW({ source: wb.spreadsheet, range: wb.raw.getRange(2, statusCol) }, services)
+    ctx.handle_onEditRAW(
+      { source: wb.spreadsheet, range: wb.raw.getRange(2, statusCol, 1, 4) },
+      services
+    )
+
+    expect(wb.clean.getLastRow()).toBe(1)
+  })
+
+  it('processes the row when the edit covers a data column', () => {
+    const { ctx, services } = loadCreateUser()
+    const wb = editWorkbook()
+    const nameCol = RAW_HEADERS.indexOf('Nombre') + 1
+
+    ctx.handle_onEditRAW({ source: wb.spreadsheet, range: wb.raw.getRange(2, nameCol) }, services)
+
+    expect(wb.clean.getLastRow()).toBe(2)
+  })
+})
+
 describe('confirmation lock fallback', () => {
   it('uses the script lock when there is no document lock', () => {
     const loaded = loadCreateUser()
