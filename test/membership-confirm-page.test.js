@@ -62,6 +62,20 @@ describe('readTokenFromHash', () => {
     expect(readTokenFromHash('')).toBe('')
     expect(readTokenFromHash('#other=1')).toBe('')
   })
+
+  it('returns an empty string for a malformed percent escape', () => {
+    expect(readTokenFromHash('#token=%E0%A4%A')).toBe('')
+  })
+})
+
+describe('confirm page', () => {
+  it('renders on each request, so the no-store header stays', () => {
+    const source = require('fs').readFileSync(
+      require('path').join(__dirname, '../app/membership/confirm/page.js'),
+      'utf8'
+    )
+    expect(source).toMatch(/export const dynamic = 'force-dynamic'/)
+  })
 })
 
 describe('ConfirmContent', () => {

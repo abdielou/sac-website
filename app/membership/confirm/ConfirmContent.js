@@ -39,7 +39,13 @@ export const MESSAGES = {
 
 export function readTokenFromHash(hash) {
   const match = /(?:^#|&)token=([^&]+)/.exec(hash || '')
-  return match ? decodeURIComponent(match[1]) : ''
+  if (!match) return ''
+  // A malformed escape must not throw before the token leaves the URL.
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return ''
+  }
 }
 
 async function post(url, token) {
