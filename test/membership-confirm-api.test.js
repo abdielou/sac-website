@@ -19,7 +19,7 @@ import { getSubmission, confirmSubmission } from '../lib/apps-script'
 import { invalidateCache } from '../lib/cache'
 import { POST as postSubmission } from '../app/api/membership/submission/route'
 import { POST as postConfirm } from '../app/api/membership/confirm/route'
-import { isValidSubmissionToken } from '../lib/submission-token'
+import { isValidSubmissionToken, readSubmissionToken } from '../lib/submission-token'
 
 const TOKEN = 'a'.repeat(21) + '-_' + 'Z'.repeat(20)
 const request = (body) => ({ json: async () => body })
@@ -37,6 +37,19 @@ describe('isValidSubmissionToken', () => {
     expect(isValidSubmissionToken(TOKEN + 'a')).toBe(false)
     expect(isValidSubmissionToken('a'.repeat(42) + '=')).toBe(false)
     expect(isValidSubmissionToken(null)).toBe(false)
+  })
+})
+
+describe('readSubmissionToken', () => {
+  it('returns the token from a valid body', async () => {
+    expect(await readSubmissionToken(request({ token: TOKEN }))).toBe(TOKEN)
+  })
+  it('returns null for malformed JSON, a missing body, a missing token, or a wrong type', async () => {
+    expect(await readSubmissionToken(badJsonRequest)).toBeNull()
+    expect(await readSubmissionToken(request(null))).toBeNull()
+    expect(await readSubmissionToken(request({}))).toBeNull()
+    expect(await readSubmissionToken(request({ token: 123 }))).toBeNull()
+    expect(await readSubmissionToken(request({ token: 'short' }))).toBeNull()
   })
 })
 

@@ -2,7 +2,7 @@
 import { NextResponse } from 'next/server'
 import { confirmSubmission } from '../../../../lib/apps-script'
 import { invalidateCache } from '../../../../lib/cache'
-import { isValidSubmissionToken, NO_STORE_HEADERS } from '../../../../lib/submission-token'
+import { readSubmissionToken, NO_STORE_HEADERS } from '../../../../lib/submission-token'
 
 // A confirmation can run the onboarding cascade (account creation, emails).
 export const maxDuration = 60
@@ -15,14 +15,8 @@ const STATUSES = ['confirmed', 'already_confirmed', 'expired', 'superseded', 'no
  * checks the token, writes CLEAN, and matches earlier payments.
  */
 export async function POST(request) {
-  let body = null
-  try {
-    body = await request.json()
-  } catch {
-    body = null
-  }
-  const token = body && body.token
-  if (!isValidSubmissionToken(token)) {
+  const token = await readSubmissionToken(request)
+  if (!token) {
     return NextResponse.json({ status: 'invalid' }, { status: 400, headers: NO_STORE_HEADERS })
   }
 

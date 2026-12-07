@@ -1,7 +1,7 @@
 // app/api/membership/submission/route.js
 import { NextResponse } from 'next/server'
 import { getSubmission } from '../../../../lib/apps-script'
-import { isValidSubmissionToken, NO_STORE_HEADERS } from '../../../../lib/submission-token'
+import { readSubmissionToken, NO_STORE_HEADERS } from '../../../../lib/submission-token'
 
 const STATUSES = ['pending', 'already_confirmed', 'expired', 'superseded', 'not_found', 'error']
 
@@ -11,14 +11,8 @@ const STATUSES = ['pending', 'already_confirmed', 'expired', 'superseded', 'not_
  * so the person can check it before they confirm. Changes nothing.
  */
 export async function POST(request) {
-  let body = null
-  try {
-    body = await request.json()
-  } catch {
-    body = null
-  }
-  const token = body && body.token
-  if (!isValidSubmissionToken(token)) {
+  const token = await readSubmissionToken(request)
+  if (!token) {
     return NextResponse.json({ status: 'invalid' }, { status: 400, headers: NO_STORE_HEADERS })
   }
 
