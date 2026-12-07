@@ -219,4 +219,178 @@ describe('handle_formIsSubmitted', () => {
   })
 })
 
+function pendingWorkbook(ctx, rawOverrides = {}) {
+  const wb = makeWorkbook({ raw: [rawRow(rawOverrides)] })
+  return wb
+}
+
+function submitAndGetToken(loaded, wb, row = 2) {
+  loaded.ctx.startSubmissionConfirmation(wb.spreadsheet, wb.raw, row)
+  return tokenFrom(loaded.sent[loaded.sent.length - 1])
+}
+
+describe('getSubmission', () => {
+  it('returns the data of a valid PENDING row and changes nothing', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    const before = JSON.stringify(wb.raw.rows)
+
+    const result = loaded.ctx.getSubmission(wb.spreadsheet, token)
+
+    expect(result).toEqual({
+      status: 'pending',
+      submission: {
+        purpose: 'Nuevo miembro',
+        firstName: 'Ana',
+        initial: 'M',
+        lastNames: 'Rivera Soto',
+        phone: '787-555-0101',
+        postalAddress: 'PO Box 1',
+        town: 'Ponce',
+        zipcode: '00716',
+      },
+    })
+    expect(JSON.stringify(wb.raw.rows)).toBe(before)
+  })
+
+  it('returns not_found for an unknown or malformed token', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    submitAndGetToken(loaded, wb)
+
+    expect(loaded.ctx.getSubmission(wb.spreadsheet, 'A'.repeat(43))).toEqual({
+      status: 'not_found',
+    })
+    expect(loaded.ctx.getSubmission(wb.spreadsheet, 'short')).toEqual({ status: 'not_found' })
+    expect(loaded.ctx.getSubmission(wb.spreadsheet, undefined)).toEqual({ status: 'not_found' })
+  })
+
+  it('returns expired for a PENDING row older than 7 days, without a write', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    const sentAtCol = rawCol(wb.raw, 'confirm_sent_at')
+    wb.raw.rows[1][sentAtCol] = new Date(Date.now() - 7 * DAY - 1000)
+
+    expect(loaded.ctx.getSubmission(wb.spreadsheet, token)).toEqual({ status: 'expired' })
+    expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('PENDING')
+  })
+})
+
+describe('confirmSubmission', () => {
+  it('confirms a valid PENDING row, writes CLEAN, and uses the document lock', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+
+    const result = loaded.ctx.confirmSubmission(wb.spreadsheet, token)
+
+    expect(result).toEqual({ status: 'confirmed' })
+    expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('CONFIRMED')
+    expect(rawValue(wb.raw, 2, 'confirmed_at')).not.toBe('')
+    expect(wb.clean.getLastRow()).toBe(2)
+    expect(wb.clean.rows[1][CLEAN_HEADERS.indexOf('E-mail')]).toBe('ana@example.com')
+    expect(loaded.lockService.getDocumentLock).toHaveBeenCalled()
+    expect(loaded.lockService.getScriptLock).not.toHaveBeenCalled()
+    expect(loaded.lock.releaseLock).toHaveBeenCalled()
+  })
+
+  it('does not write CLEAN again on a second click', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    loaded.ctx.confirmSubmission(wb.spreadsheet, token)
+    wb.clean.rows[1][CLEAN_HEADERS.indexOf('Nombre')] = 'Edited by admin'
+
+    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({
+      status: 'already_confirmed',
+    })
+    expect(wb.clean.rows[1][CLEAN_HEADERS.indexOf('Nombre')]).toBe('Edited by admin')
+  })
+
+  it('sets EXPIRED after 7 days and does not write CLEAN', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    wb.raw.rows[1][rawCol(wb.raw, 'confirm_sent_at')] = new Date(Date.now() - 8 * DAY)
+
+    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'expired' })
+    expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('EXPIRED')
+    expect(wb.clean.getLastRow()).toBe(1)
+  })
+
+  it('refuses a superseded link', () => {
+    const loaded = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow(), rawRow({ firstName: 'Ana Nueva' })] })
+    const oldToken = submitAndGetToken(loaded, wb, 2)
+    submitAndGetToken(loaded, wb, 3)
+
+    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, oldToken)).toEqual({ status: 'superseded' })
+    expect(wb.clean.getLastRow()).toBe(1)
+  })
+
+  it('returns not_found for an unknown token and for a row with no confirm_status', () => {
+    const loaded = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow()] })
+    loaded.ctx.ensureRawConfirmColumns(wb.raw)
+
+    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, 'B'.repeat(43))).toEqual({
+      status: 'not_found',
+    })
+    expect(wb.clean.getLastRow()).toBe(1)
+  })
+
+  it('sets CONFIRMED_FAILED and emails the admins when the upsert fails', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    loaded.ctx.upsertToCleanSheet = () => ({ success: false, error: 'CLEAN sheet not found' })
+    const sentBefore = loaded.sent.length
+
+    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'error' })
+    expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('CONFIRMED_FAILED')
+    expect(loaded.sent.slice(sentBefore).map((m) => m.to)).toEqual(['admin@example.com'])
+    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'error' })
+  })
+
+  it('still returns confirmed when the payment rematch throws', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    loaded.ctx.rematchUnmatchedPayments = () => {
+      throw new Error('PAYMENTS read failed')
+    }
+    const sentBefore = loaded.sent.length
+
+    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'confirmed' })
+    expect(loaded.sent.slice(sentBefore).map((m) => m.to)).toEqual(['admin@example.com'])
+  })
+})
+
+describe('doPost actions', () => {
+  it('confirm_submission handler wraps the result in a JSON response', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    loaded.services.spreadsheetApp.openById.mockReturnValue(wb.spreadsheet)
+
+    const output = loaded.ctx.handleConfirmSubmissionAction({ token }, loaded.services)
+
+    expect(JSON.parse(output.content)).toEqual({ success: true, status: 'confirmed' })
+    expect(loaded.services.spreadsheetApp.openById).toHaveBeenCalledWith('sheet-id')
+  })
+
+  it('get_submission handler wraps the result in a JSON response', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    submitAndGetToken(loaded, wb)
+    loaded.services.spreadsheetApp.openById.mockReturnValue(wb.spreadsheet)
+
+    const output = loaded.ctx.handleGetSubmissionAction({ token: 'C'.repeat(43) }, loaded.services)
+
+    expect(JSON.parse(output.content)).toEqual({ success: true, status: 'not_found' })
+  })
+})
+
 module.exports = { tokenFrom, rawValue, confirmedColumns, CONFIRM_HEADERS, CLEAN_HEADERS }

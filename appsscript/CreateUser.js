@@ -1295,6 +1295,10 @@ function doPost(e) {
         return handleListGroupMembersAction(payload.data)
       case 'update_group_members':
         return handleUpdateGroupMembersAction(payload.data)
+      case 'get_submission':
+        return handleGetSubmissionAction(payload.data)
+      case 'confirm_submission':
+        return handleConfirmSubmissionAction(payload.data)
       default:
         return jsonResponse({ success: false, error: 'Unknown action: ' + payload.action })
     }
@@ -3283,6 +3287,125 @@ function startSubmissionConfirmationLocked(spreadsheet, rawSheet, row) {
   }
   return { status: CONFIRM_STATUS.PENDING }
 }
+
+function findRowByTokenHash(rawSheet, columns, token) {
+  const hash = hashConfirmToken(token)
+  const data = rawSheet.getDataRange().getValues()
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][columns.confirm_token_hash - 1] || '') === hash) {
+      return { row: i + 1, headers: data[0], values: data[i] }
+    }
+  }
+  return null
+}
+
+// Maps a RAW row to an action result. Read-only.
+function resolveSubmissionStatus(values, columns, nowMs) {
+  const status = String(values[columns.confirm_status - 1] || '').trim()
+  if (status === CONFIRM_STATUS.PENDING) {
+    const sentAt = toMillis(values[columns.confirm_sent_at - 1])
+    if (isNaN(sentAt) || nowMs - sentAt >= CONFIRM_LINK_LIFETIME_MS) return 'expired'
+    return 'pending'
+  }
+  if (status === CONFIRM_STATUS.CONFIRMED) return 'already_confirmed'
+  if (status === CONFIRM_STATUS.SUPERSEDED) return 'superseded'
+  if (status === CONFIRM_STATUS.EXPIRED) return 'expired'
+  if (status === '') return 'not_found'
+  return 'error'
+}
+
+function buildSubmissionSummary(headers, values) {
+  const text = (value) => (value === null || value === undefined ? '' : String(value).trim())
+  const byHeader = (candidates) => {
+    const index = findHeaderColumnIndex(headers, candidates)
+    return index === -1 ? '' : text(values[index])
+  }
+  return {
+    purpose: text(values[1]),
+    firstName: text(values[2]),
+    initial: text(values[3]),
+    lastNames: text(values[4]),
+    phone: text(values[6]),
+    postalAddress: byHeader(['dirección postal', 'direccion postal']),
+    town: byHeader(['pueblo']),
+    zipcode: byHeader(['zipcode', 'zip', 'código postal', 'codigo postal', 'postal code']),
+  }
+}
+
+function getSubmission(spreadsheet, token) {
+  if (!isValidConfirmToken(token)) return { status: 'not_found' }
+  const rawSheet = spreadsheet.getSheetByName('RAW')
+  const columns = ensureRawConfirmColumns(rawSheet)
+  const found = findRowByTokenHash(rawSheet, columns, token)
+  if (!found) return { status: 'not_found' }
+  const status = resolveSubmissionStatus(found.values, columns, Date.now())
+  if (status !== 'pending') return { status }
+  return { status, submission: buildSubmissionSummary(found.headers, found.values) }
+}
+
+function confirmSubmission(spreadsheet, token) {
+  if (!isValidConfirmToken(token)) return { status: 'not_found' }
+  // The document lock, not the script lock: the payment scan holds the script
+  // lock for minutes, and a confirmation must not wait for it.
+  const lock = lockService.getDocumentLock()
+  lock.waitLock(30000)
+  try {
+    const rawSheet = spreadsheet.getSheetByName('RAW')
+    const columns = ensureRawConfirmColumns(rawSheet)
+    const found = findRowByTokenHash(rawSheet, columns, token)
+    if (!found) return { status: 'not_found' }
+
+    const setCell = (column, value) => rawSheet.getRange(found.row, column).setValue(value)
+    const status = resolveSubmissionStatus(found.values, columns, Date.now())
+    const stored = String(found.values[columns.confirm_status - 1] || '').trim()
+    if (status === 'expired' && stored === CONFIRM_STATUS.PENDING) {
+      setCell(columns.confirm_status, CONFIRM_STATUS.EXPIRED)
+    }
+    if (status !== 'pending') return { status }
+
+    setCell(columns.confirm_status, CONFIRM_STATUS.CONFIRMED)
+    setCell(columns.confirmed_at, new Date())
+
+    let result
+    try {
+      result = processRawRow(spreadsheet, rawSheet, found.row)
+    } catch (error) {
+      result = { success: false, error: error.message }
+    }
+    if (!result.success) {
+      setCell(columns.confirm_status, CONFIRM_STATUS.CONFIRMED_FAILED)
+      sendTemplatedEmail('SUBMISSION_PROCESSING_FAILURE', { row: found.row, error: result.error })
+      return { status: 'error' }
+    }
+
+    try {
+      rematchUnmatchedPayments(spreadsheet, result.row)
+    } catch (error) {
+      logger.log(`Payment rematch failed for RAW row ${found.row}: ${error.message}`)
+      sendTemplatedEmail('PAYMENT_REMATCH_FAILURE', { row: found.row, error: error.message })
+    }
+    return { status: 'confirmed' }
+  } finally {
+    lock.releaseLock()
+  }
+}
+
+// Replaced in Task 5.
+function rematchUnmatchedPayments(spreadsheet, cleanRow) {
+  return { matched: 0 }
+}
+
+function handleGetSubmissionAction(data, services) {
+  setupServices(services || {})
+  const spreadsheet = spreadsheetApp.openById(SPREADSHEET_ID)
+  return jsonResponse({ success: true, ...getSubmission(spreadsheet, data && data.token) })
+}
+
+function handleConfirmSubmissionAction(data, services) {
+  setupServices(services || {})
+  const spreadsheet = spreadsheetApp.openById(SPREADSHEET_ID)
+  return jsonResponse({ success: true, ...confirmSubmission(spreadsheet, data && data.token) })
+}
 function extractUserData(sheet, row) {
   const purpose = sheet.getRange(row, 2).getValue()?.toString().trim()
   const firstNameRaw = sheet.getRange(row, 3).getValue()?.toString().trim()
@@ -3997,6 +4120,22 @@ const EMAIL_TEMPLATES = {
       `The script sent ${data.limit} confirmation emails in the last 24 hours.\n` +
       `New form submissions get the status RATE_LIMITED and no email.\n\n` +
       `Check RAW for a flood of fake submissions. To process a real one, edit its row in RAW.`,
+  },
+  SUBMISSION_PROCESSING_FAILURE: {
+    to: NOTIFICATION_EMAIL,
+    subject: 'Confirmed form submission not processed',
+    bodyGenerator: (data) =>
+      `A member confirmed RAW row ${data.row}, but the processing failed.\n` +
+      `Error: ${data.error}\n\n` +
+      `The row status is CONFIRMED_FAILED. Fix the cause, then edit the row in RAW to process it.`,
+  },
+  PAYMENT_REMATCH_FAILURE: {
+    to: NOTIFICATION_EMAIL,
+    subject: 'Payment rematch failed after a form confirmation',
+    bodyGenerator: (data) =>
+      `RAW row ${data.row} was confirmed and written to CLEAN, but the payment rematch failed.\n` +
+      `Error: ${data.error}\n\n` +
+      `Check PAYMENTS for UNMATCHED_NO_USER rows of this member and use Manual Payment.`,
   },
 }
 // #endregion
