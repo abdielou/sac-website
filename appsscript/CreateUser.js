@@ -1951,7 +1951,6 @@ function processPaymentEmail(msg) {
   logger.log(`Payment registered for ${paymentData.sender_email} - Amount: $${paymentData.amount}`)
 
   if (matchedRow === -1) {
-    // TODO: Handle scenario where a user is added after an unmatched payment was recorded.
     const phoneDetails = paymentData.sender_phone ? ` or phone ${paymentData.sender_phone}` : ''
     logger.log(`No matching user found for email ${paymentData.sender_email}${phoneDetails}`)
     const emailResult = sendTemplatedEmail('PAYMENT_NO_USER', paymentData)
@@ -3390,9 +3389,70 @@ function confirmSubmission(spreadsheet, token) {
   }
 }
 
-// Replaced in Task 5.
+// After a confirmation, match the payments that arrived before the member was in
+// CLEAN. Same rule as the payment scan: email first, then phone.
 function rematchUnmatchedPayments(spreadsheet, cleanRow) {
-  return { matched: 0 }
+  if (typeof cleanRow !== 'number' || !(cleanRow > 1)) return { matched: 0 }
+  const cleanSheet = spreadsheet.getSheetByName('CLEAN')
+  const paymentsSheet = spreadsheet.getSheetByName('PAYMENTS')
+  if (!cleanSheet || !paymentsSheet) return { matched: 0 }
+
+  const cleanHeaders = cleanSheet.getRange(1, 1, 1, cleanSheet.getLastColumn()).getValues()[0]
+  const member = cleanSheet.getRange(cleanRow, 1, 1, cleanHeaders.length).getValues()[0]
+  const cleanEmailIndex = findHeaderIndex(cleanHeaders, 'E-mail')
+  const cleanPhoneIndex = findPhoneColumnIndex(cleanHeaders)
+  const createdAtIndex = findHeaderIndex(cleanHeaders, 'created_at')
+  const memberEmail = cleanEmailIndex === -1 ? '' : normalizeEmail(member[cleanEmailIndex])
+  const memberPhone = cleanPhoneIndex === -1 ? '' : normalizePhone(member[cleanPhoneIndex])
+
+  const payments = paymentsSheet.getDataRange().getValues()
+  const headers = payments[0]
+  const statusIndex = findHeaderColumnIndex(headers, ['match status', 'match_status', 'status'])
+  const emailIndex = findHeaderColumnIndex(headers, ['sender email', 'sender_email'])
+  const phoneIndex = findHeaderColumnIndex(headers, [
+    'sender phone',
+    'sender_phone',
+    'senderphone',
+    'teléfono',
+    'telefono',
+    'phone',
+    'tel',
+  ])
+  const amountIndex = findHeaderColumnIndex(headers, ['amount', 'monto', 'cantidad'])
+  if (statusIndex === -1) return { matched: 0 }
+
+  let matched = 0
+  for (let i = 1; i < payments.length; i++) {
+    if (String(payments[i][statusIndex] || '').trim() !== 'UNMATCHED_NO_USER') continue
+
+    const paymentEmail = emailIndex === -1 ? '' : normalizeEmail(payments[i][emailIndex])
+    const paymentPhone = phoneIndex === -1 ? '' : normalizePhone(payments[i][phoneIndex])
+    const byEmail = Boolean(memberEmail) && paymentEmail === memberEmail
+    let byPhone = false
+    if (!byEmail && memberPhone && paymentPhone === memberPhone) {
+      const emailOwner =
+        paymentEmail && cleanEmailIndex !== -1
+          ? findMatchingEmailRow(cleanSheet, cleanEmailIndex, paymentEmail)
+          : -1
+      byPhone = emailOwner === -1
+    }
+    if (!byEmail && !byPhone) continue
+
+    const paymentRow = i + 1
+    const createdAt =
+      createdAtIndex === -1 ? '' : cleanSheet.getRange(cleanRow, createdAtIndex + 1).getValue()
+    const amount = amountIndex === -1 ? NaN : Number(payments[i][amountIndex])
+    const isMembership = !createdAt && amount === MEMBERSHIP_FEE
+    setPaymentMatchStatus(
+      paymentsSheet,
+      paymentRow,
+      isMembership ? 'MATCHED_MEMBERSHIP_PAYMENT' : 'MATCHED_OTHER_PAYMENT'
+    )
+    matched++
+    logger.log(`Rematch: PAYMENTS row ${paymentRow} matched CLEAN row ${cleanRow}`)
+    if (isMembership) handlePaymentRecorded(paymentsSheet, cleanSheet, paymentRow)
+  }
+  return { matched }
 }
 
 function handleGetSubmissionAction(data, services) {
