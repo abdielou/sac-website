@@ -396,6 +396,46 @@ describe('doPost actions', () => {
   })
 })
 
+describe('manual_reprocessRawSheet', () => {
+  // The manual entry point uses the real Apps Script globals. Put fakes on the context.
+  function useGlobals(loaded, wb) {
+    const { ctx, services } = loaded
+    ctx.WorkspaceDirectory = services.workspaceDirectory
+    ctx.GmailApp = services.gmailApp
+    ctx.DriveApp = services.driveApp
+    ctx.Utilities = services.utilities
+    ctx.DocumentApp = services.documentApp
+    ctx.LockService = services.lockService
+    ctx.SpreadsheetApp = { openById: () => wb.spreadsheet }
+  }
+
+  it('processes confirmed and blank-status rows and skips the other statuses', () => {
+    const loaded = loadCreateUser()
+    const now = Date.now()
+    const wb = makeWorkbook({
+      raw: [
+        [...rawRow({ email: 'confirmed@example.com' }), ...confirmedColumns('CONFIRMED', now)],
+        [...rawRow({ email: 'pending@example.com' }), ...confirmedColumns('PENDING', now)],
+        [...rawRow({ email: 'old@example.com' }), '', '', '', ''],
+        [...rawRow({ email: 'limited@example.com' }), ...confirmedColumns('RATE_LIMITED', now)],
+        [...rawRow({ email: 'failed@example.com' }), ...confirmedColumns('CONFIRMED_FAILED', now)],
+      ],
+    })
+    wb.raw.rows[0].push(...CONFIRM_HEADERS)
+    useGlobals(loaded, wb)
+
+    loaded.ctx.manual_reprocessRawSheet()
+
+    const emails = wb.clean.rows.slice(1).map((r) => r[CLEAN_HEADERS.indexOf('E-mail')])
+    expect(emails.sort()).toEqual([
+      'confirmed@example.com',
+      'failed@example.com',
+      'old@example.com',
+    ])
+    expect(loaded.logs.some((l) => l.includes('skipped 2'))).toBe(true)
+  })
+})
+
 describe('confirmation lock fallback', () => {
   it('uses the script lock when there is no document lock', () => {
     const loaded = loadCreateUser()

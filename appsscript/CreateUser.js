@@ -499,8 +499,20 @@ function manual_reprocessRawSheet() {
     `Manual reprocess starting: processing ${rowsToProcess} row(s) from RAW (range ${startRow}-${endRow})`
   )
 
+  // Only rows the owner confirmed, or rows from before the confirmation step
+  // (blank status), may reach CLEAN. A PENDING, SUPERSEDED, EXPIRED,
+  // RATE_LIMITED, or INVALID row can be a fake submission.
+  const columns = ensureRawConfirmColumns(rawSheet)
+  const processable = [CONFIRM_STATUS.CONFIRMED, CONFIRM_STATUS.CONFIRMED_FAILED]
+
   let processed = 0
+  let skipped = 0
   for (let row = startRow; row <= endRow; row++) {
+    const status = String(rawSheet.getRange(row, columns.confirm_status).getValue() || '').trim()
+    if (status !== '' && processable.indexOf(status) === -1) {
+      skipped++
+      continue
+    }
     const range = rawSheet.getRange(row, 1, 1, rawSheet.getLastColumn())
     const event = {
       source: spreadsheet,
@@ -515,7 +527,9 @@ function manual_reprocessRawSheet() {
     }
   }
 
-  logger.log(`Manual reprocess completed: ${processed} row(s) handled from RAW`)
+  logger.log(
+    `Manual reprocess completed: ${processed} row(s) handled from RAW, skipped ${skipped} unconfirmed row(s)`
+  )
 }
 
 function manual_normalizePhonesInClean() {
