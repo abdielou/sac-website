@@ -3288,10 +3288,16 @@ function readConfirmSendLog(nowMs) {
   return log
 }
 
+// A failed write must not stop the flow: the row is already PENDING. The limit
+// then falls back to confirm_sent_at for this row.
 function writeConfirmSendLog(log) {
-  propertiesService
-    .getScriptProperties()
-    .setProperty(CONFIRM_SEND_LOG_PROPERTY, JSON.stringify(log))
+  try {
+    propertiesService
+      .getScriptProperties()
+      .setProperty(CONFIRM_SEND_LOG_PROPERTY, JSON.stringify(log))
+  } catch (error) {
+    logger.log(`Confirmation send log not written: ${error.message}`)
+  }
 }
 
 // The document lock, not the script lock: the payment scan holds the script

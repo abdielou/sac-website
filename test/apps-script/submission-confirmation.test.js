@@ -144,6 +144,21 @@ describe('startSubmissionConfirmation', () => {
     expect(sent.filter((m) => m.to === 'victim@example.com')).toHaveLength(3)
   })
 
+  it('still sends the link when the send log cannot be written', () => {
+    const { ctx, services, sent } = loadCreateUser()
+    const props = services.propertiesService.getScriptProperties()
+    services.propertiesService.getScriptProperties = () => ({
+      ...props,
+      setProperty: () => {
+        throw new Error('property too large')
+      },
+    })
+    const wb = makeWorkbook({ raw: [rawRow()] })
+
+    expect(submit(ctx, wb, 2).status).toBe('PENDING')
+    expect(sent.map((m) => m.to)).toEqual(['ana@example.com'])
+  })
+
   it('ignores emails older than 24 hours for the limit', () => {
     const { ctx } = loadCreateUser()
     const old = [...rawRow(), ...confirmedColumns('EXPIRED', Date.now() - 2 * DAY)]
