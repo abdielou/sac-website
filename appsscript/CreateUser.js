@@ -1196,6 +1196,25 @@ const MANUAL_PAYMENT_TYPE = Object.freeze({
   INTERNAL: 'INTERNAL',
   MANUAL: 'MANUAL',
 })
+// Confirmation of form submissions. See
+// docs/superpowers/specs/2026-12-04-form-submission-confirmation-design.md
+const CONFIRM_LINK_BASE = 'https://sociedadastronomia.com/membership/confirm'
+const CONFIRM_LINK_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
+const CONFIRM_LIMIT_PER_EMAIL = 3
+const CONFIRM_LIMIT_GLOBAL = 50
+const CONFIRM_LIMIT_WINDOW_MS = 24 * 60 * 60 * 1000
+const CONFIRM_LIMIT_ALERT_PROPERTY = 'CONFIRM_LIMIT_ALERT_AT'
+const CONFIRM_STATUS = Object.freeze({
+  PENDING: 'PENDING',
+  CONFIRMED: 'CONFIRMED',
+  CONFIRMED_FAILED: 'CONFIRMED_FAILED',
+  EXPIRED: 'EXPIRED',
+  SUPERSEDED: 'SUPERSEDED',
+  INVALID: 'INVALID',
+  RATE_LIMITED: 'RATE_LIMITED',
+})
+const CONFIRM_COLUMNS = ['confirm_status', 'confirm_token_hash', 'confirm_sent_at', 'confirmed_at']
+const RAW_EMAIL_COLUMN = 6 // Same fixed position that extractUserData uses
 // #endregion
 
 // #region Entry Points - Real
@@ -1722,7 +1741,11 @@ function onChange(e) {
 
 function handle_formIsSubmitted(e, services) {
   setupServices(services || {})
-  return handleFormSubmission(e)
+  try {
+    return startSubmissionConfirmation(e.source, e.range.getSheet(), e.range.getRow())
+  } catch (error) {
+    logger.log(`Error in startSubmissionConfirmation: ${error.message}`)
+  }
 }
 
 function handle_sheetIsEdited(e, services) {
@@ -3135,6 +3158,114 @@ function processRawRow(spreadsheet, rawSheet, row) {
   return { success: true, row: upsertResult.row }
 }
 
+function ensureRawConfirmColumns(rawSheet) {
+  const lastCol = rawSheet.getLastColumn()
+  const headers = rawSheet.getRange(1, 1, 1, lastCol).getValues()[0]
+  const columns = {}
+  let nextCol = lastCol
+  CONFIRM_COLUMNS.forEach((name) => {
+    let index = findHeaderIndex(headers, name)
+    if (index === -1) {
+      rawSheet.insertColumnAfter(nextCol)
+      nextCol += 1
+      rawSheet.getRange(1, nextCol).setValue(name)
+      index = nextCol - 1
+    }
+    columns[name] = index + 1
+  })
+  return columns
+}
+
+function toMillis(value) {
+  if (value === '' || value === null || value === undefined) return NaN
+  return new Date(value).getTime()
+}
+
+function generateConfirmToken() {
+  // Two UUIDs give 244 random bits. SHA-256 packs them into 32 bytes.
+  const seed = utilities.getUuid() + utilities.getUuid()
+  const bytes = utilities.computeDigest(utilities.DigestAlgorithm.SHA_256, seed)
+  return utilities.base64EncodeWebSafe(bytes).replace(/=+$/, '')
+}
+
+function hashConfirmToken(token) {
+  const bytes = utilities.computeDigest(utilities.DigestAlgorithm.SHA_256, String(token))
+  return bytes.map((b) => ((b + 256) % 256).toString(16).padStart(2, '0')).join('')
+}
+
+function isValidConfirmToken(token) {
+  return typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)
+}
+
+function notifyConfirmLimitReached(nowMs) {
+  const props = propertiesService.getScriptProperties()
+  const lastAlert = Number(props.getProperty(CONFIRM_LIMIT_ALERT_PROPERTY) || 0)
+  if (nowMs - lastAlert < CONFIRM_LIMIT_WINDOW_MS) return
+  props.setProperty(CONFIRM_LIMIT_ALERT_PROPERTY, String(nowMs))
+  sendTemplatedEmail('SUBMISSION_CONFIRMATION_LIMIT_REACHED', { limit: CONFIRM_LIMIT_GLOBAL })
+}
+
+// Form trigger path: keep the row in RAW and email a confirmation link.
+function startSubmissionConfirmation(spreadsheet, rawSheet, row) {
+  const columns = ensureRawConfirmColumns(rawSheet)
+  const setStatus = (targetRow, status) =>
+    rawSheet.getRange(targetRow, columns.confirm_status).setValue(status)
+
+  const userData = extractUserData(rawSheet, row)
+  // The form may leave spaces around the address. Validate the trimmed address.
+  userData.email = normalizeEmail(userData.email)
+  const blockingErrors = getBlockingErrors(userData)
+  if (blockingErrors.length) {
+    logger.log(`Validation errors (blocking): ${blockingErrors.join(', ')}`)
+    userData.validationErrors = blockingErrors
+    sendTemplatedEmail('USER_DATA_VALIDATION_FAILURE', userData)
+    setStatus(row, CONFIRM_STATUS.INVALID)
+    return { status: CONFIRM_STATUS.INVALID }
+  }
+
+  const email = normalizeEmail(userData.email)
+  const nowMs = Date.now()
+  const data = rawSheet.getDataRange().getValues()
+
+  let sentForEmail = 0
+  let sentTotal = 0
+  for (let i = 1; i < data.length; i++) {
+    if (i + 1 === row) continue
+    const sentAt = toMillis(data[i][columns.confirm_sent_at - 1])
+    if (isNaN(sentAt) || nowMs - sentAt >= CONFIRM_LIMIT_WINDOW_MS) continue
+    sentTotal++
+    if (normalizeEmail(data[i][RAW_EMAIL_COLUMN - 1]) === email) sentForEmail++
+  }
+  if (sentForEmail >= CONFIRM_LIMIT_PER_EMAIL || sentTotal >= CONFIRM_LIMIT_GLOBAL) {
+    logger.log(`Confirmation email not sent for RAW row ${row}: send limit reached`)
+    setStatus(row, CONFIRM_STATUS.RATE_LIMITED)
+    if (sentTotal >= CONFIRM_LIMIT_GLOBAL) notifyConfirmLimitReached(nowMs)
+    return { status: CONFIRM_STATUS.RATE_LIMITED }
+  }
+
+  for (let i = 1; i < data.length; i++) {
+    const otherRow = i + 1
+    if (otherRow === row) continue
+    const sameEmail = normalizeEmail(data[i][RAW_EMAIL_COLUMN - 1]) === email
+    const pending =
+      String(data[i][columns.confirm_status - 1] || '').trim() === CONFIRM_STATUS.PENDING
+    if (sameEmail && pending) setStatus(otherRow, CONFIRM_STATUS.SUPERSEDED)
+  }
+
+  const token = generateConfirmToken()
+  rawSheet.getRange(row, columns.confirm_token_hash).setValue(hashConfirmToken(token))
+  rawSheet.getRange(row, columns.confirm_sent_at).setValue(new Date(nowMs))
+  setStatus(row, CONFIRM_STATUS.PENDING)
+
+  const sendResult = sendTemplatedEmail('SUBMISSION_CONFIRMATION', {
+    email,
+    link: `${CONFIRM_LINK_BASE}#token=${token}`,
+  })
+  if (!sendResult.success) {
+    sendTemplatedEmail('SUBMISSION_CONFIRMATION_SEND_FAILURE', { row, error: sendResult.error })
+  }
+  return { status: CONFIRM_STATUS.PENDING }
+}
 function extractUserData(sheet, row) {
   const purpose = sheet.getRange(row, 2).getValue()?.toString().trim()
   const firstNameRaw = sheet.getRange(row, 3).getValue()?.toString().trim()
@@ -3819,6 +3950,36 @@ const EMAIL_TEMPLATES = {
       `3) Tu ID digital estará disponible en tu perfil\n\n` +
       `Gracias,\n` +
       `-- SAC`,
+  },
+  // Sent to the address in the form. It must contain no value from the form:
+  // the person who submits the form controls those values.
+  SUBMISSION_CONFIRMATION: {
+    to: (data) => data.email,
+    subject: 'Confirma tu formulario de membresía SAC',
+    bodyGenerator: (data) =>
+      `Hola,\n\n` +
+      `Recibimos un formulario de membresía de la Sociedad de Astronomía del Caribe con este correo electrónico.\n\n` +
+      `Para confirmar que lo enviaste tú, abre este enlace, revisa los datos y oprime "Confirmar":\n` +
+      `${data.link}\n\n` +
+      `El enlace vence en 7 días.\n\n` +
+      `Si no enviaste este formulario, ignora este mensaje. No se hará ningún cambio.\n\n` +
+      `-- SAC`,
+  },
+  SUBMISSION_CONFIRMATION_SEND_FAILURE: {
+    to: NOTIFICATION_EMAIL,
+    subject: 'Form confirmation email not sent',
+    bodyGenerator: (data) =>
+      `The confirmation email for RAW row ${data.row} was not sent.\n` +
+      `Error: ${data.error}\n\n` +
+      `The row stays PENDING. To process it without a confirmation, edit the row in RAW.`,
+  },
+  SUBMISSION_CONFIRMATION_LIMIT_REACHED: {
+    to: NOTIFICATION_EMAIL,
+    subject: 'Form confirmation limit reached',
+    bodyGenerator: (data) =>
+      `The script sent ${data.limit} confirmation emails in the last 24 hours.\n` +
+      `New form submissions get the status RATE_LIMITED and no email.\n\n` +
+      `Check RAW for a flood of fake submissions. To process a real one, edit its row in RAW.`,
   },
 }
 // #endregion
