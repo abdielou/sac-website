@@ -48,3 +48,25 @@ describe('handleFormSubmission (current behavior)', () => {
     expect(sent[0].to).toBe('admin@example.com')
   })
 })
+
+describe('processing reads the sheet from the range', () => {
+  it('uses the RAW range even when another sheet is active', () => {
+    const { ctx } = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow()] })
+    wb.spreadsheet.getActiveSheet = () => wb.clean
+
+    ctx.handleFormSubmission(eventFor(wb.spreadsheet, wb.raw, 2))
+
+    expect(wb.clean.getLastRow()).toBe(2)
+    expect(wb.clean.rows[1][col('E-mail')]).toBe('ana@example.com')
+  })
+
+  it('processRawRow returns the CLEAN row', () => {
+    const { ctx } = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow()] })
+
+    const result = ctx.processRawRow(wb.spreadsheet, wb.raw, 2)
+
+    expect(result).toEqual({ success: true, row: 2 })
+  })
+})

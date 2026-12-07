@@ -1178,6 +1178,9 @@ let gmailApp
 let driveApp
 let utilities
 let documentApp
+let lockService
+let propertiesService
+let spreadsheetApp
 const EMAIL_FILTER_SENDER = 'finance@sociedadastronomia.com'
 const EMAIL_FILTER_RECEIVER = 'finance@sociedadastronomia.com'
 const EMAIL_SEARCH_WINDOW_DAYS = 14
@@ -1203,6 +1206,9 @@ function setupServices(services) {
   driveApp = services.driveApp || DriveApp
   utilities = services.utilities || Utilities
   documentApp = services.documentApp || DocumentApp
+  lockService = services.lockService || LockService
+  propertiesService = services.propertiesService || PropertiesService
+  spreadsheetApp = services.spreadsheetApp || SpreadsheetApp
   if (typeof services.NOTIFICATION_EMAIL === 'string') {
     NOTIFICATION_EMAIL = services.NOTIFICATION_EMAIL
   } else {
@@ -1338,9 +1344,7 @@ function handlePhotoUploadedAction(data) {
     { subject: subject }
   )
 
-  return jsonResponse(
-    result.success ? { success: true } : { success: false, error: result.error }
-  )
+  return jsonResponse(result.success ? { success: true } : { success: false, error: result.error })
 }
 
 function handleManualPaymentAction(data) {
@@ -1673,7 +1677,15 @@ function handleUpdateGroupMembersAction(data) {
       failed.length
   )
 
-  return jsonResponse({ success: true, group: data.group, added, removed, skipped, failed, resolved })
+  return jsonResponse({
+    success: true,
+    group: data.group,
+    added,
+    removed,
+    skipped,
+    failed,
+    resolved,
+  })
 }
 
 function onFormSubmit(e) {
@@ -3050,82 +3062,85 @@ function buildWelcomeLetterPdfBlob(nombre, inicial, apellido1, apellido2, email)
 // #endregion
 
 // #region Form Submission
+// Admin path: an edit in RAW or a manual reprocess. Sheet editors only, so the
+// row is processed at once with no email confirmation.
 function handleFormSubmission(e) {
+  processSubmissionNow(e.source, e.range.getSheet(), e.range.getRow())
+}
+
+function getBlockingErrors(userData) {
+  return [validateEmail(userData.email), validatePhone(userData.phone)].filter(Boolean)
+}
+
+function processSubmissionNow(spreadsheet, rawSheet, row) {
   try {
-    const userData = extractUserData(e)
-
-    // Hard validations (blockers): only email and phone
-    const emailError = validateEmail(userData.email)
-    const phoneError = validatePhone(userData.phone)
-
-    if (emailError || phoneError) {
-      const blockingErrors = [emailError, phoneError].filter(Boolean)
+    const userData = extractUserData(rawSheet, row)
+    const blockingErrors = getBlockingErrors(userData)
+    if (blockingErrors.length) {
       logger.log(`Validation errors (blocking): ${blockingErrors.join(', ')}`)
       userData.validationErrors = blockingErrors
       sendTemplatedEmail('USER_DATA_VALIDATION_FAILURE', userData)
       return
     }
-
-    // Soft validations (non-blocking): name, initial, last name(s)
-    const softErrors = []
-    const firstNameError = validateName(userData.firstName, 'First name')
-    if (firstNameError) softErrors.push(firstNameError)
-
-    const fullLastNameError = validateName(userData.fullLastName, 'Last name')
-    if (fullLastNameError) {
-      softErrors.push(fullLastNameError)
-    } else {
-      const lastNameError = validateName(userData.lastName, 'Last name (first part)')
-      if (lastNameError) softErrors.push(lastNameError)
-      if (userData.slastName) {
-        const slastNameError = validateName(userData.slastName, 'Last name (second part)')
-        if (slastNameError) softErrors.push(slastNameError)
-      }
-    }
-
-    const initialError = validateInitial(userData.initial)
-    if (initialError) softErrors.push(initialError)
-
-    const hasSoftErrors = softErrors.length > 0
-    if (hasSoftErrors) {
-      logger.log(`Non-blocking validation issues: ${softErrors.join(', ')}`)
-    }
-
-    // Proceed with upsert
-    const spreadsheet = e.source
-    const sourceSheet = e.range.getSheet()
-    const sourceRow = e.range.getRow()
-
-    const upsertResult = upsertToCleanSheet(spreadsheet, sourceSheet, sourceRow)
-
-    if (upsertResult.success) {
-      logger.log(upsertResult.message)
-      if (upsertResult.row) {
-        const status = hasSoftErrors ? 'INVALID_DATA' : 'VALID'
-        setCleanDataStatus(spreadsheet, upsertResult.row, status)
-        if (status === 'INVALID_DATA') {
-          // Send notification mirroring original behaviour
-          userData.validationErrors = softErrors
-          sendTemplatedEmail('USER_DATA_VALIDATION_FAILURE', userData)
-        }
-      }
-    } else {
-      logger.log(`Error during upsert: ${upsertResult.error}`)
-    }
+    processRawRow(spreadsheet, rawSheet, row)
   } catch (error) {
-    logger.log(`Error in handleFormSubmission: ${error.message}`)
+    logger.log(`Error in processSubmissionNow: ${error.message}`)
   }
 }
 
-function extractUserData(e) {
-  const sheet = e.source.getActiveSheet()
-  const row = e.range.getRow()
+// Soft validation, upsert to CLEAN, and data_status. The caller has already run
+// the hard validation.
+function processRawRow(spreadsheet, rawSheet, row) {
+  const userData = extractUserData(rawSheet, row)
 
+  const softErrors = []
+  const firstNameError = validateName(userData.firstName, 'First name')
+  if (firstNameError) softErrors.push(firstNameError)
+
+  const fullLastNameError = validateName(userData.fullLastName, 'Last name')
+  if (fullLastNameError) {
+    softErrors.push(fullLastNameError)
+  } else {
+    const lastNameError = validateName(userData.lastName, 'Last name (first part)')
+    if (lastNameError) softErrors.push(lastNameError)
+    if (userData.slastName) {
+      const slastNameError = validateName(userData.slastName, 'Last name (second part)')
+      if (slastNameError) softErrors.push(slastNameError)
+    }
+  }
+
+  const initialError = validateInitial(userData.initial)
+  if (initialError) softErrors.push(initialError)
+
+  const hasSoftErrors = softErrors.length > 0
+  if (hasSoftErrors) {
+    logger.log(`Non-blocking validation issues: ${softErrors.join(', ')}`)
+  }
+
+  const upsertResult = upsertToCleanSheet(spreadsheet, rawSheet, row)
+  if (!upsertResult.success) {
+    logger.log(`Error during upsert: ${upsertResult.error}`)
+    return { success: false, error: upsertResult.error }
+  }
+
+  logger.log(upsertResult.message)
+  if (upsertResult.row) {
+    const status = hasSoftErrors ? 'INVALID_DATA' : 'VALID'
+    setCleanDataStatus(spreadsheet, upsertResult.row, status)
+    if (status === 'INVALID_DATA') {
+      userData.validationErrors = softErrors
+      sendTemplatedEmail('USER_DATA_VALIDATION_FAILURE', userData)
+    }
+  }
+  return { success: true, row: upsertResult.row }
+}
+
+function extractUserData(sheet, row) {
   const purpose = sheet.getRange(row, 2).getValue()?.toString().trim()
   const firstNameRaw = sheet.getRange(row, 3).getValue()?.toString().trim()
   const firstName = stripCommonTitles(firstNameRaw)
   const initialRaw = sheet.getRange(row, 4).getValue()?.toString().trim()
-  const initial = initialRaw ? initialRaw.charAt(0).toUpperCase() : '' // Extract first letter and capitalize
+  const initial = initialRaw ? initialRaw.charAt(0).toUpperCase() : ''
   const fullLastName = sheet.getRange(row, 5).getValue()?.toString().trim()
 
   let lastName = ''
@@ -3140,16 +3155,7 @@ function extractUserData(e) {
   const phoneRaw = sheet.getRange(row, 7).getValue()
   const phone = normalizePhone(phoneRaw)
 
-  return {
-    purpose,
-    firstName,
-    initial,
-    lastName,
-    slastName,
-    fullLastName,
-    email,
-    phone,
-  }
+  return { purpose, firstName, initial, lastName, slastName, fullLastName, email, phone }
 }
 
 function validateUserData(userData) {
