@@ -29,23 +29,44 @@ const reply = (status, body) =>
 let container
 let root
 
-async function renderAt(url, { strict = false } = {}) {
+async function renderAt(url, { strict = false, wrap = (node) => node } = {}) {
   window.history.replaceState(null, '', url)
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
   await act(async () => {
     root.render(
-      strict ? (
-        <React.StrictMode>
+      wrap(
+        strict ? (
+          <React.StrictMode>
+            <ConfirmContent />
+          </React.StrictMode>
+        ) : (
           <ConfirmContent />
-        </React.StrictMode>
-      ) : (
-        <ConfirmContent />
+        )
       )
     )
   })
-  await act(async () => {})
+  // The page removes the token on the next tick. Let that tick run.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+// Next.js patches history.replaceState in an effect of its router, a parent of
+// the page. A parent effect runs after the effects of its children.
+function NextRouterPatch({ calls, children }) {
+  React.useEffect(() => {
+    const original = window.history.replaceState.bind(window.history)
+    window.history.replaceState = (data, unused, url) => {
+      calls.push(url)
+      return original(data, unused, url)
+    }
+    return () => {
+      window.history.replaceState = original
+    }
+  }, [calls])
+  return children
 }
 
 afterEach(() => {
@@ -98,6 +119,31 @@ describe('ConfirmContent', () => {
     expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('removes the token through the router patch, so the router does not put it back', async () => {
+    global.fetch = jest.fn(() => reply(200, { status: 'pending', submission: SUBMISSION }))
+    const calls = []
+
+    await renderAt(`/membership/confirm#token=${TOKEN}`, {
+      wrap: (node) => <NextRouterPatch calls={calls}>{node}</NextRouterPatch>,
+    })
+
+    expect(calls).toEqual(['/membership/confirm'])
+    expect(window.location.hash).toBe('')
+  })
+
+  it('gives the field labels a color in light and dark mode', async () => {
+    global.fetch = jest.fn(() => reply(200, { status: 'pending', submission: SUBMISSION }))
+
+    await renderAt(`/membership/confirm#token=${TOKEN}`)
+
+    const labels = [...container.querySelectorAll('dt')]
+    expect(labels).toHaveLength(4)
+    labels.forEach((dt) => {
+      expect(dt.className).toMatch(/\btext-gray-\d+\b/)
+      expect(dt.className).toMatch(/\bdark:text-gray-\d+\b/)
+    })
+  })
+
   it('confirms only after the button click', async () => {
     global.fetch = jest
       .fn()
@@ -116,6 +162,7 @@ describe('ConfirmContent', () => {
     )
     expect(container.textContent).toContain(MESSAGES.confirmed.title)
     expect(container.querySelector('button')).toBeNull()
+    expect(container.querySelector('a').getAttribute('href')).toBe('/donate')
   })
 
   it.each(['already_confirmed', 'expired', 'superseded', 'not_found', 'error'])(

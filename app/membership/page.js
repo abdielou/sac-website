@@ -5,7 +5,7 @@ import MembershipContent from './MembershipContent'
 export const metadata = pageMetadata({
   title: 'Membresía',
   description:
-    'Hazte miembro de la Sociedad de Astronomía del Caribe. La cuota de membresía sufraga los costos de nuestras actividades, y te da acceso a talleres y eventos para socios.',
+    'Hazte miembro de la Sociedad de Astronomía del Caribe. El donativo de membresía sufraga los costos de nuestras actividades, y te da acceso a talleres y eventos para socios.',
   path: '/membership',
 })
 

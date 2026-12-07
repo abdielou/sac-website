@@ -4,10 +4,14 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { isValidSubmissionToken } from '@/lib/submission-token'
 
+const MEMBERSHIP_LINK = { href: '/membership', text: 'Ir a la página de membresía' }
+const DONATE_LINK = { href: '/donate', text: 'Enviar el donativo' }
+
 export const MESSAGES = {
   confirmed: {
     title: '¡Gracias! Confirmamos tu formulario.',
-    body: 'Si ya pagaste la cuota, te enviaremos un correo cuando activemos tu membresía.',
+    body: 'Si ya enviaste el donativo, te enviaremos un correo cuando activemos tu membresía.',
+    link: DONATE_LINK,
   },
   already_confirmed: {
     title: 'Este formulario ya fue confirmado.',
@@ -16,7 +20,7 @@ export const MESSAGES = {
   expired: {
     title: 'Este enlace venció.',
     body: 'Envía el formulario de membresía de nuevo para recibir un enlace nuevo.',
-    link: true,
+    link: MEMBERSHIP_LINK,
   },
   superseded: {
     title: 'Este enlace ya no es válido.',
@@ -25,7 +29,7 @@ export const MESSAGES = {
   not_found: {
     title: 'Enlace inválido.',
     body: 'Copia el enlace completo del correo, o envía el formulario de membresía de nuevo.',
-    link: true,
+    link: MEMBERSHIP_LINK,
   },
   error: {
     title: 'No pudimos procesar tu formulario.',
@@ -76,7 +80,10 @@ export default function ConfirmContent() {
     started.current = true
     const found = readTokenFromHash(window.location.hash)
     // Keep the token out of the address bar, the history, and analytics.
-    window.history.replaceState(null, '', window.location.pathname)
+    // Next.js patches history.replaceState in a router effect, and that parent
+    // effect runs after this one. Wait one tick, so the router learns the new
+    // URL. Otherwise it puts the token back on its next update.
+    setTimeout(() => window.history.replaceState(null, '', window.location.pathname), 0)
     if (!isValidSubmissionToken(found)) {
       setState({ phase: 'result', status: 'not_found' })
       return
@@ -144,7 +151,7 @@ function Review({ submission, busy, onConfirm }) {
       <dl>
         {rows.map(([label, value]) => (
           <div key={label}>
-            <dt className="font-semibold">{label}</dt>
+            <dt className="font-semibold text-gray-900 dark:text-gray-100">{label}</dt>
             <dd>{value || '—'}</dd>
           </div>
         ))}
@@ -168,7 +175,7 @@ function Result({ status }) {
     <>
       <p className="font-semibold">{message.title}</p>
       <p>{message.body}</p>
-      {message.link && <Link href="/membership">Ir a la página de membresía</Link>}
+      {message.link && <Link href={message.link.href}>{message.link.text}</Link>}
     </>
   )
 }

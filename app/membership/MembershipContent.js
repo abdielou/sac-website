@@ -17,7 +17,7 @@ export default function MembershipContent() {
         <div className="pt-4 pb-4 prose dark:prose-dark max-w-none">
           La Sociedad de Astronomia del Caribe es una entidad sin fines de lucro que ofrece varias
           actividades educativas y de observacion astronomica durante el ano en diversas partes de
-          la isla, libre de costo. Existe una cuota de membresia para ayudar a sufragar algunos de
+          la isla, libre de costo. Existe un donativo de membresia para ayudar a sufragar algunos de
           los costos involucrados, lo cual nos permite organizar mas actividades educativas y
           brindarle al publico la oportunidad de aprender mas sobre la ciencia de la Astronomia. Al
           hacerte miembro de la SAC, estas fomentando la educacion sobre las ciencias y apoyas a una

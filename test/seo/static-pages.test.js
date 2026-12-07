@@ -160,8 +160,8 @@ describe('descriptions describe the page that was actually built', () => {
     expect(donateMetadata.description).toContain('501(c)(3)')
   })
 
-  it('membership mentions the membership fee the page body states', () => {
-    expect(membershipMetadata.description).toMatch(/cuota de membres[ií]a/i)
+  it('membership mentions the membership donation the page body states', () => {
+    expect(membershipMetadata.description).toMatch(/donativo de membres[ií]a/i)
   })
 
   it('about mentions the board of directors both tabs show', () => {
