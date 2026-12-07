@@ -4,16 +4,18 @@
 
 This document describes the process for onboarding new members to the Caribbean Astronomy Society (SAC).
 
-| Real Event                                                          | Test                     | Description                                                                                        |
-| ------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `onFormSubmit` → `handle_formIsSubmitted`                           | `test_formIsSubmitted`   | Google Form adds a row to `RAW`; validates submission and upserts into `CLEAN`.                    |
-| `onEdit` (sheet `RAW`) → `handle_onEditRAW`                         | `test_userEditsRAW`      | Human edits/pastes data in `RAW`; reruns validation and updates/inserts in `CLEAN`.                |
-| `onEdit` (sheet `CLEAN`) → `handle_onEditCLEAN`                     | `test_userEditsCLEAN`    | Human edits `CLEAN`; change is logged only.                                                        |
-| `onEdit` (sheet `PAYMENTS`) → `handle_onEditPAYMENTS`               | `test_userEditsPAYMENTS` | Human edits `PAYMENTS`; logged and ignored to prevent manual cascades.                             |
-| `onChange` (remove row `RAW`) → `handle_sheetStructureChanged`      | –                        | Logs that a RAW row was deleted and by whom.                                                       |
-| `onChange` (remove row `CLEAN`) → `handle_sheetStructureChanged`    | –                        | Logs that a CLEAN row was deleted and by whom.                                                     |
-| `onChange` (remove row `PAYMENTS`) → `handle_sheetStructureChanged` | –                        | Logs that a PAYMENTS row was deleted and by whom.                                                  |
-| `onNewMemberships` → `handle_scheduledPaymentScan`                  | `test_paymentScanRuns`   | Time-driven scan pulls payment emails, appends to `PAYMENTS`, and launches the onboarding cascade. |
+| Real Event                                                          | Test                              | Description                                                                                                                                                  |
+| ------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `onFormSubmit` → `handle_formIsSubmitted`                           | `submission-confirmation.test.js` | Google Form adds a row to `RAW`. Hard validation, send limits, then the row gets `PENDING` and the person gets a confirmation link. Nothing goes to `CLEAN`. |
+| `doPost` `get_submission`                                           | `submission-confirmation.test.js` | `/membership/confirm` reads the submitted data by token. Read-only.                                                                                          |
+| `doPost` `confirm_submission`                                       | `submission-confirmation.test.js` | The person clicks "Confirmar". The row gets `CONFIRMED`, is upserted into `CLEAN`, and earlier `UNMATCHED_NO_USER` payments are matched.                     |
+| `onEdit` (sheet `RAW`) → `handle_onEditRAW`                         | `test_userEditsRAW`               | Human edits/pastes data in `RAW`; processes the row at once (no confirmation) and updates/inserts in `CLEAN`.                                                |
+| `onEdit` (sheet `CLEAN`) → `handle_onEditCLEAN`                     | `test_userEditsCLEAN`             | Human edits `CLEAN`; change is logged only.                                                                                                                  |
+| `onEdit` (sheet `PAYMENTS`) → `handle_onEditPAYMENTS`               | `test_userEditsPAYMENTS`          | Human edits `PAYMENTS`; logged and ignored to prevent manual cascades.                                                                                       |
+| `onChange` (remove row `RAW`) → `handle_sheetStructureChanged`      | –                                 | Logs that a RAW row was deleted and by whom.                                                                                                                 |
+| `onChange` (remove row `CLEAN`) → `handle_sheetStructureChanged`    | –                                 | Logs that a CLEAN row was deleted and by whom.                                                                                                               |
+| `onChange` (remove row `PAYMENTS`) → `handle_sheetStructureChanged` | –                                 | Logs that a PAYMENTS row was deleted and by whom.                                                                                                            |
+| `onNewMemberships` → `handle_scheduledPaymentScan`                  | `test_paymentScanRuns`            | Time-driven scan pulls payment emails, appends to `PAYMENTS`, and launches the onboarding cascade.                                                           |
 
 | Symbol                                                                                                                   | Description       |
 | ------------------------------------------------------------------------------------------------------------------------ | ----------------- |
@@ -33,7 +35,9 @@ flowchart TD
     %% Form branch - UPDATED
     FORM1 --> FORM2(["fa:fa-file-text Google Forms"])
     FORM2 --> RAW(["fa:fa-database Membership Form RAW"])
-    RAW --> FORM3{{"fa:fa-check-circle Information Validation"}}
+    RAW --> CONF1{{"fa:fa-envelope Confirmation Link Email"}}
+    CONF1 --> CONF2(["fa:fa-hand-pointer Candidate Confirms"])
+    CONF2 --> FORM3{{"fa:fa-check-circle Information Validation"}}
     FORM3 --> FORM4{Is Data Correct?}
     FORM4 -->|No| FORM5{{"fa:fa-envelope Validation Error Email"}}
     FORM5 --> FORM6(["fa:fa-hand Contact Candidate"])
@@ -136,3 +140,15 @@ flowchart TD
     style PAYMENT_DECISION fill:#E1BEE7,stroke:#8E24AA,color:#000000
     style PAY5 fill:#E1BEE7,stroke:#8E24AA,color:#000000
 ```
+
+## Deploy of the form confirmation
+
+1. Deploy the website first. The page `/membership/confirm` must exist before the first confirmation email goes out.
+2. ⚠️ Paste `appsscript/CreateUser.js` into the Apps Script editor. Redeploy the web app as a new version of the same deployment, so the URL stays the same.
+3. Submit the form with a test email. Check that RAW gets `PENDING` and the four `confirm_*` columns, and that CLEAN does not change.
+4. Open the link. Check that the address bar shows no token, and that the page shows the data.
+5. Check the response headers of `/membership/confirm` (for example with `curl -I`). `Cache-Control` must contain `no-store`, and `Referrer-Policy` must be `no-referrer`. Next.js may override headers on a statically prerendered page, so check this on the deployed site.
+6. In the browser DevTools, check the Google Analytics `collect` request. Its `dl` parameter must not contain the token.
+7. Click "Confirmar". Check that RAW gets `CONFIRMED` and CLEAN has the row.
+8. Click the link again. Check the "ya fue confirmado" message.
+9. Test a payment made before the confirmation. Check that the confirmation matches it.
