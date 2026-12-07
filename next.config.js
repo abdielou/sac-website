@@ -88,7 +88,18 @@ const baseConfig = withBundleAnalyzer({
     return config
   },
   async headers() {
-    return [{ source: '/(.*)', headers: securityHeaders }]
+    return [
+      { source: '/(.*)', headers: securityHeaders },
+      // The confirmation page handles a secret token. A later entry overrides
+      // the same key of an earlier one.
+      {
+        source: '/membership/confirm',
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'Cache-Control', value: 'no-store' },
+        ],
+      },
+    ]
   },
   async redirects() {
     return [
