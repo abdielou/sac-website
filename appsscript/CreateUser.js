@@ -3398,12 +3398,9 @@ function rematchUnmatchedPayments(spreadsheet, cleanRow) {
   if (!cleanSheet || !paymentsSheet) return { matched: 0 }
 
   const cleanHeaders = cleanSheet.getRange(1, 1, 1, cleanSheet.getLastColumn()).getValues()[0]
-  const member = cleanSheet.getRange(cleanRow, 1, 1, cleanHeaders.length).getValues()[0]
   const cleanEmailIndex = findHeaderIndex(cleanHeaders, 'E-mail')
   const cleanPhoneIndex = findPhoneColumnIndex(cleanHeaders)
   const createdAtIndex = findHeaderIndex(cleanHeaders, 'created_at')
-  const memberEmail = cleanEmailIndex === -1 ? '' : normalizeEmail(member[cleanEmailIndex])
-  const memberPhone = cleanPhoneIndex === -1 ? '' : normalizePhone(member[cleanPhoneIndex])
 
   const payments = paymentsSheet.getDataRange().getValues()
   const headers = payments[0]
@@ -3427,16 +3424,15 @@ function rematchUnmatchedPayments(spreadsheet, cleanRow) {
 
     const paymentEmail = emailIndex === -1 ? '' : normalizeEmail(payments[i][emailIndex])
     const paymentPhone = phoneIndex === -1 ? '' : normalizePhone(payments[i][phoneIndex])
-    const byEmail = Boolean(memberEmail) && paymentEmail === memberEmail
-    let byPhone = false
-    if (!byEmail && memberPhone && paymentPhone === memberPhone) {
-      const emailOwner =
-        paymentEmail && cleanEmailIndex !== -1
-          ? findMatchingEmailRow(cleanSheet, cleanEmailIndex, paymentEmail)
-          : -1
-      byPhone = emailOwner === -1
+    // Resolve the CLEAN row like the payment scan, so the cascade picks the same row.
+    let resolvedRow = -1
+    if (cleanEmailIndex !== -1 && paymentEmail) {
+      resolvedRow = findMatchingEmailRow(cleanSheet, cleanEmailIndex, paymentEmail)
     }
-    if (!byEmail && !byPhone) continue
+    if (resolvedRow === -1 && cleanPhoneIndex !== -1 && paymentPhone) {
+      resolvedRow = findMatchingPhoneRow(cleanSheet, cleanPhoneIndex, paymentPhone)
+    }
+    if (resolvedRow !== cleanRow) continue
 
     const paymentRow = i + 1
     const createdAt =

@@ -132,3 +132,40 @@ describe('rematchUnmatchedPayments guards', () => {
     }
   )
 })
+
+describe('rematch agrees with the payment scan row lookup', () => {
+  it('leaves a payment unmatched when an earlier CLEAN row has the same phone', () => {
+    const { ctx, wb } = setup({
+      clean: [
+        cleanRow({ email: 'first@example.com', phone: '7875550101' }),
+        cleanRow({ email: 'ana@example.com', phone: '7875550101' }),
+      ],
+      payments: [payment({ email: 'other@example.com', phone: '7875550101', id: 'm1' })],
+    })
+
+    expect(ctx.rematchUnmatchedPayments(wb.spreadsheet, 3)).toEqual({ matched: 0 })
+    expect(wb.payments.rows[1][STATUS]).toBe('UNMATCHED_NO_USER')
+    expect(ctx.handlePaymentRecorded).not.toHaveBeenCalled()
+  })
+
+  it('matches the row the scan lookup resolves, and passes the payment row to the cascade', () => {
+    const { ctx, wb } = setup({
+      clean: [
+        cleanRow({ email: 'first@example.com', phone: '7875550101' }),
+        cleanRow({ email: 'ana@example.com', phone: '7875550102' }),
+      ],
+      payments: [payment({ email: 'ana@example.com', phone: '7875550101', id: 'm1' })],
+    })
+    const scanRow = ctx.findMatchingEmailRow(
+      wb.clean,
+      CLEAN_HEADERS.indexOf('E-mail'),
+      'ana@example.com'
+    )
+
+    expect(scanRow).toBe(3)
+    expect(ctx.rematchUnmatchedPayments(wb.spreadsheet, 2)).toEqual({ matched: 0 })
+    expect(ctx.handlePaymentRecorded).not.toHaveBeenCalled()
+    expect(ctx.rematchUnmatchedPayments(wb.spreadsheet, scanRow)).toEqual({ matched: 1 })
+    expect(ctx.handlePaymentRecorded).toHaveBeenCalledWith(wb.payments, wb.clean, 2)
+  })
+})
