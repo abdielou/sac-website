@@ -117,6 +117,33 @@ describe('startSubmissionConfirmation', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it('counts a re-fired submit of the same row toward the limit', () => {
+    // An edit of a form response fires onFormSubmit again on the same row.
+    const { ctx, sent } = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow()] })
+
+    const statuses = [1, 2, 3, 4].map(() => submit(ctx, wb, 2).status)
+
+    expect(statuses).toEqual(['PENDING', 'PENDING', 'PENDING', 'RATE_LIMITED'])
+    expect(sent.filter((m) => m.to === 'ana@example.com')).toHaveLength(3)
+  })
+
+  it('counts the earlier sends of a re-fired row toward the new address', () => {
+    const { ctx, sent } = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow({ email: 'victim@example.com' })] })
+    wb.raw.rows[0].push(...CONFIRM_HEADERS)
+
+    submit(ctx, wb, 2)
+    submit(ctx, wb, 2)
+    wb.raw.rows[1][RAW_HEADERS.indexOf('E-mail')] = 'other@example.com'
+    submit(ctx, wb, 2)
+    wb.raw.rows[1][RAW_HEADERS.indexOf('E-mail')] = 'victim@example.com'
+
+    expect(submit(ctx, wb, 2).status).toBe('PENDING')
+    expect(submit(ctx, wb, 2).status).toBe('RATE_LIMITED')
+    expect(sent.filter((m) => m.to === 'victim@example.com')).toHaveLength(3)
+  })
+
   it('ignores emails older than 24 hours for the limit', () => {
     const { ctx } = loadCreateUser()
     const old = [...rawRow(), ...confirmedColumns('EXPIRED', Date.now() - 2 * DAY)]

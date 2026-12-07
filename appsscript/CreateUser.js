@@ -1218,6 +1218,7 @@ const CONFIRM_LIMIT_PER_EMAIL = 3
 const CONFIRM_LIMIT_GLOBAL = 50
 const CONFIRM_LIMIT_WINDOW_MS = 24 * 60 * 60 * 1000
 const CONFIRM_LIMIT_ALERT_PROPERTY = 'CONFIRM_LIMIT_ALERT_AT'
+const CONFIRM_SEND_LOG_PROPERTY = 'CONFIRM_SEND_LOG'
 const CONFIRM_STATUS = Object.freeze({
   PENDING: 'PENDING',
   CONFIRMED: 'CONFIRMED',
@@ -3261,6 +3262,38 @@ function notifyConfirmLimitReached(nowMs) {
   sendTemplatedEmail('SUBMISSION_CONFIRMATION_LIMIT_REACHED', { limit: CONFIRM_LIMIT_GLOBAL })
 }
 
+// Send log: { "<RAW row>": [[emailKey, sentAtMs], ...] } in a script property.
+// The key is a short hash, so the property holds no address.
+function confirmSendLogKey(email) {
+  return hashConfirmToken(email).slice(0, 16)
+}
+
+function readConfirmSendLog(nowMs) {
+  const raw = propertiesService.getScriptProperties().getProperty(CONFIRM_SEND_LOG_PROPERTY)
+  let parsed = {}
+  try {
+    parsed = raw ? JSON.parse(raw) : {}
+  } catch (error) {
+    logger.log(`Confirmation send log unreadable, starting a new one: ${error.message}`)
+  }
+  const log = {}
+  Object.keys(parsed || {}).forEach((row) => {
+    const entries = Array.isArray(parsed[row])
+      ? parsed[row].filter(
+          (entry) => Array.isArray(entry) && nowMs - Number(entry[1]) < CONFIRM_LIMIT_WINDOW_MS
+        )
+      : []
+    if (entries.length) log[row] = entries
+  })
+  return log
+}
+
+function writeConfirmSendLog(log) {
+  propertiesService
+    .getScriptProperties()
+    .setProperty(CONFIRM_SEND_LOG_PROPERTY, JSON.stringify(log))
+}
+
 // The document lock, not the script lock: the payment scan holds the script
 // lock for minutes, and a confirmation must not wait for it. getDocumentLock()
 // returns null outside a containing document context. Then use the script lock.
@@ -3308,10 +3341,23 @@ function startSubmissionConfirmationLocked(spreadsheet, rawSheet, row) {
   const nowMs = Date.now()
   const data = rawSheet.getDataRange().getValues()
 
+  // A row keeps only its last confirm_sent_at, but an edit of a form response
+  // fires the submit again on the same row. The send log keeps every send of a
+  // row in the window. A row with no log entry (sent before the log existed)
+  // counts once from confirm_sent_at.
+  const emailKey = confirmSendLogKey(email)
+  const sendLog = readConfirmSendLog(nowMs)
   let sentForEmail = 0
   let sentTotal = 0
   for (let i = 1; i < data.length; i++) {
-    if (i + 1 === row) continue
+    const logged = sendLog[String(i + 1)]
+    if (logged && logged.length) {
+      logged.forEach((entry) => {
+        sentTotal++
+        if (entry[0] === emailKey) sentForEmail++
+      })
+      continue
+    }
     const sentAt = toMillis(data[i][columns.confirm_sent_at - 1])
     if (isNaN(sentAt) || nowMs - sentAt >= CONFIRM_LIMIT_WINDOW_MS) continue
     sentTotal++
@@ -3337,6 +3383,10 @@ function startSubmissionConfirmationLocked(spreadsheet, rawSheet, row) {
   rawSheet.getRange(row, columns.confirm_token_hash).setValue(hashConfirmToken(token))
   rawSheet.getRange(row, columns.confirm_sent_at).setValue(new Date(nowMs))
   setStatus(row, CONFIRM_STATUS.PENDING)
+  const rowLog = sendLog[String(row)] || []
+  rowLog.push([emailKey, nowMs])
+  sendLog[String(row)] = rowLog
+  writeConfirmSendLog(sendLog)
 
   const sendResult = sendTemplatedEmail('SUBMISSION_CONFIRMATION', {
     email,
