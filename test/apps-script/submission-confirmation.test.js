@@ -21,7 +21,17 @@ function tokenFrom(sentEmail) {
 function confirmedColumns(status, sentAtMs, hash = '') {
   return [status, hash, sentAtMs ? new Date(sentAtMs) : '', '']
 }
-const CONFIRM_HEADERS = ['confirm_status', 'confirm_token_hash', 'confirm_sent_at', 'confirmed_at']
+const CONFIRM_HEADERS = [
+  'confirm_status',
+  'confirm_token_hash',
+  'confirm_sent_at',
+  'confirmed_at',
+  'processed_at',
+]
+// The script runs in a vm context, so its Date is not the Date of this file.
+function isDate(value) {
+  return Object.prototype.toString.call(value) === '[object Date]'
+}
 
 function submit(ctx, wb, row) {
   return ctx.startSubmissionConfirmation(wb.spreadsheet, wb.raw, row)
@@ -67,7 +77,7 @@ describe('startSubmissionConfirmation', () => {
     for (const value of ['evil.example', 'Phish', 'Evilville', 'ana@example.com', '555-0101']) {
       expect(text).not.toContain(value)
     }
-    expect(sent[0].body).toContain('https://sociedadastronomia.com/membership/confirm#token=')
+    expect(sent[0].body).toContain('https://www.sociedadastronomia.com/membership/confirm#token=')
     expect(sent[0].body).toContain('Si no enviaste este formulario, ignora este mensaje.')
   })
 
@@ -324,7 +334,7 @@ describe('getSubmission', () => {
 })
 
 describe('confirmSubmission', () => {
-  it('confirms a valid PENDING row, writes CLEAN, and uses the document lock', () => {
+  it('sets CONFIRMED, schedules the processing, and writes nothing to CLEAN', () => {
     const loaded = loadCreateUser()
     const wb = pendingWorkbook(loaded.ctx)
     const token = submitAndGetToken(loaded, wb)
@@ -337,27 +347,57 @@ describe('confirmSubmission', () => {
     expect(result).toEqual({ status: 'confirmed' })
     expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('CONFIRMED')
     expect(rawValue(wb.raw, 2, 'confirmed_at')).not.toBe('')
-    expect(wb.clean.getLastRow()).toBe(2)
-    expect(wb.clean.rows[1][CLEAN_HEADERS.indexOf('E-mail')]).toBe('ana@example.com')
+    expect(rawValue(wb.raw, 2, 'processed_at')).toBeFalsy()
+    expect(wb.clean.getLastRow()).toBe(1)
+    expect(loaded.triggers.map((t) => [t.handler, t.afterMs])).toEqual([
+      ['onConfirmedSubmissions', 1000],
+    ])
     expect(loaded.lockService.getDocumentLock).toHaveBeenCalledTimes(1)
     expect(loaded.lockService.getScriptLock).not.toHaveBeenCalled()
     expect(loaded.lock.releaseLock).toHaveBeenCalledTimes(1)
   })
 
-  it('does not write CLEAN again on a second click', () => {
+  it('does not schedule a second trigger while one is waiting', () => {
+    const loaded = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow(), rawRow({ email: 'bob@example.com' })] })
+    const first = submitAndGetToken(loaded, wb, 2)
+    const second = submitAndGetToken(loaded, wb, 3)
+
+    loaded.ctx.confirmSubmission(wb.spreadsheet, first)
+    loaded.ctx.confirmSubmission(wb.spreadsheet, second)
+
+    expect(loaded.triggers).toHaveLength(1)
+  })
+
+  it('still returns confirmed when the trigger cannot be created', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    loaded.scriptApp.newTrigger.mockImplementation(() => {
+      throw new Error('Too many triggers')
+    })
+
+    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'confirmed' })
+    expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('CONFIRMED')
+    expect(loaded.logs.some((l) => l.includes('Too many triggers'))).toBe(true)
+  })
+
+  it('returns already_confirmed on a second click and changes nothing', () => {
     const loaded = loadCreateUser()
     const wb = pendingWorkbook(loaded.ctx)
     const token = submitAndGetToken(loaded, wb)
     loaded.ctx.confirmSubmission(wb.spreadsheet, token)
+    loaded.ctx.processConfirmedSubmissions(wb.spreadsheet)
     wb.clean.rows[1][CLEAN_HEADERS.indexOf('Nombre')] = 'Edited by admin'
 
     expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({
       status: 'already_confirmed',
     })
+    loaded.ctx.processConfirmedSubmissions(wb.spreadsheet)
     expect(wb.clean.rows[1][CLEAN_HEADERS.indexOf('Nombre')]).toBe('Edited by admin')
   })
 
-  it('sets EXPIRED after 7 days and does not write CLEAN', () => {
+  it('sets EXPIRED after 7 days and schedules nothing', () => {
     const loaded = loadCreateUser()
     const wb = pendingWorkbook(loaded.ctx)
     const token = submitAndGetToken(loaded, wb)
@@ -365,7 +405,7 @@ describe('confirmSubmission', () => {
 
     expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'expired' })
     expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('EXPIRED')
-    expect(wb.clean.getLastRow()).toBe(1)
+    expect(loaded.triggers).toHaveLength(0)
   })
 
   it('refuses a superseded link', () => {
@@ -375,7 +415,7 @@ describe('confirmSubmission', () => {
     submitAndGetToken(loaded, wb, 3)
 
     expect(loaded.ctx.confirmSubmission(wb.spreadsheet, oldToken)).toEqual({ status: 'superseded' })
-    expect(wb.clean.getLastRow()).toBe(1)
+    expect(loaded.triggers).toHaveLength(0)
   })
 
   it('returns not_found for an unknown token and for a row with no confirm_status', () => {
@@ -386,6 +426,42 @@ describe('confirmSubmission', () => {
     expect(loaded.ctx.confirmSubmission(wb.spreadsheet, 'B'.repeat(43))).toEqual({
       status: 'not_found',
     })
+    expect(loaded.triggers).toHaveLength(0)
+  })
+})
+
+describe('processConfirmedSubmissions', () => {
+  it('writes CLEAN and sets processed_at for a confirmed row, under the lock', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    loaded.ctx.confirmSubmission(wb.spreadsheet, token)
+    loaded.lockService.getDocumentLock.mockClear()
+    loaded.lock.releaseLock.mockClear()
+
+    expect(loaded.ctx.processConfirmedSubmissions(wb.spreadsheet)).toEqual({ processed: 1 })
+
+    expect(wb.clean.getLastRow()).toBe(2)
+    expect(wb.clean.rows[1][CLEAN_HEADERS.indexOf('E-mail')]).toBe('ana@example.com')
+    expect(isDate(rawValue(wb.raw, 2, 'processed_at'))).toBe(true)
+    expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('CONFIRMED')
+    expect(loaded.lockService.getDocumentLock).toHaveBeenCalledTimes(1)
+    expect(loaded.lock.releaseLock).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips rows that are not CONFIRMED or are already processed', () => {
+    const loaded = loadCreateUser()
+    const now = Date.now()
+    const wb = makeWorkbook({
+      raw: [
+        [...rawRow({ email: 'pending@example.com' }), ...confirmedColumns('PENDING', now), ''],
+        [...rawRow({ email: 'done@example.com' }), 'CONFIRMED', '', '', '', new Date(now)],
+        [...rawRow({ email: 'old@example.com' }), '', '', '', '', ''],
+      ],
+    })
+    wb.raw.rows[0].push(...CONFIRM_HEADERS)
+
+    expect(loaded.ctx.processConfirmedSubmissions(wb.spreadsheet)).toEqual({ processed: 0 })
     expect(wb.clean.getLastRow()).toBe(1)
   })
 
@@ -393,26 +469,74 @@ describe('confirmSubmission', () => {
     const loaded = loadCreateUser()
     const wb = pendingWorkbook(loaded.ctx)
     const token = submitAndGetToken(loaded, wb)
+    loaded.ctx.confirmSubmission(wb.spreadsheet, token)
     loaded.ctx.upsertToCleanSheet = () => ({ success: false, error: 'CLEAN sheet not found' })
     const sentBefore = loaded.sent.length
 
-    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'error' })
+    loaded.ctx.processConfirmedSubmissions(wb.spreadsheet)
+
     expect(rawValue(wb.raw, 2, 'confirm_status')).toBe('CONFIRMED_FAILED')
     expect(loaded.sent.slice(sentBefore).map((m) => m.to)).toEqual(['admin@example.com'])
     expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'error' })
   })
 
-  it('still returns confirmed when the payment rematch throws', () => {
+  it('sets processed_at and emails the admins when the payment rematch throws', () => {
     const loaded = loadCreateUser()
     const wb = pendingWorkbook(loaded.ctx)
     const token = submitAndGetToken(loaded, wb)
+    loaded.ctx.confirmSubmission(wb.spreadsheet, token)
     loaded.ctx.rematchUnmatchedPayments = () => {
       throw new Error('PAYMENTS read failed')
     }
     const sentBefore = loaded.sent.length
 
-    expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'confirmed' })
+    expect(loaded.ctx.processConfirmedSubmissions(wb.spreadsheet)).toEqual({ processed: 1 })
+    expect(isDate(rawValue(wb.raw, 2, 'processed_at'))).toBe(true)
     expect(loaded.sent.slice(sentBefore).map((m) => m.to)).toEqual(['admin@example.com'])
+  })
+})
+
+describe('handle_confirmedSubmissions', () => {
+  it('deletes its trigger and processes the confirmed rows', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    loaded.ctx.confirmSubmission(wb.spreadsheet, token)
+    loaded.services.spreadsheetApp.openById.mockReturnValue(wb.spreadsheet)
+
+    loaded.ctx.handle_confirmedSubmissions(null, loaded.services)
+
+    expect(loaded.triggers).toHaveLength(0)
+    expect(wb.clean.getLastRow()).toBe(2)
+    expect(loaded.services.spreadsheetApp.openById).toHaveBeenCalledWith('sheet-id')
+  })
+
+  it('emails the admins when the run throws', () => {
+    const loaded = loadCreateUser()
+    loaded.services.spreadsheetApp.openById.mockImplementation(() => {
+      throw new Error('Spreadsheet unavailable')
+    })
+
+    loaded.ctx.handle_confirmedSubmissions(null, loaded.services)
+
+    expect(loaded.sent.map((m) => m.to)).toEqual(['admin@example.com'])
+    expect(loaded.sent[0].body).toContain('Spreadsheet unavailable')
+  })
+})
+
+describe('daily payment scan safety net', () => {
+  it('processes confirmed rows that the trigger missed', () => {
+    const loaded = loadCreateUser()
+    const wb = pendingWorkbook(loaded.ctx)
+    const token = submitAndGetToken(loaded, wb)
+    loaded.ctx.confirmSubmission(wb.spreadsheet, token)
+    loaded.services.spreadsheetApp.openById.mockReturnValue(wb.spreadsheet)
+    loaded.ctx.handleNewMemberships = jest.fn()
+
+    loaded.ctx.handle_scheduledPaymentScan(null, loaded.services)
+
+    expect(loaded.ctx.handleNewMemberships).toHaveBeenCalled()
+    expect(wb.clean.getLastRow()).toBe(2)
   })
 })
 
@@ -451,6 +575,7 @@ describe('manual_reprocessRawSheet', () => {
     ctx.Utilities = services.utilities
     ctx.DocumentApp = services.documentApp
     ctx.LockService = services.lockService
+    ctx.ScriptApp = services.scriptApp
     ctx.SpreadsheetApp = { openById: () => wb.spreadsheet }
   }
 

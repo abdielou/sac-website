@@ -111,9 +111,26 @@ describe('confirmation runs the rematch', () => {
     const token = /#token=([A-Za-z0-9_-]{43})/.exec(loaded.sent[0].body)[1]
 
     expect(loaded.ctx.confirmSubmission(wb.spreadsheet, token)).toEqual({ status: 'confirmed' })
+    expect(wb.payments.rows[1][STATUS]).toBe('UNMATCHED_NO_USER')
+    loaded.ctx.processConfirmedSubmissions(wb.spreadsheet)
 
     expect(wb.payments.rows[1][STATUS]).toBe('MATCHED_MEMBERSHIP_PAYMENT')
     expect(loaded.ctx.handlePaymentRecorded).toHaveBeenCalledWith(wb.payments, wb.clean, 2)
+  })
+})
+
+describe('rematchUnmatchedPayments performance', () => {
+  it('reads CLEAN once, whatever the number of unmatched payments', () => {
+    const { ctx, wb } = setup({
+      clean: [cleanRow({ email: 'ana@example.com' })],
+      payments: Array.from({ length: 20 }, (_, i) =>
+        payment({ email: `other${i}@example.com`, phone: `78755500${10 + i}`, id: `p${i}` })
+      ),
+    })
+    const read = jest.spyOn(wb.clean, 'getDataRange')
+
+    expect(ctx.rematchUnmatchedPayments(wb.spreadsheet, 2)).toEqual({ matched: 0 })
+    expect(read).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -4,18 +4,19 @@
 
 This document describes the process for onboarding new members to the Caribbean Astronomy Society (SAC).
 
-| Real Event                                                          | Test                              | Description                                                                                                                                                  |
-| ------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `onFormSubmit` → `handle_formIsSubmitted`                           | `submission-confirmation.test.js` | Google Form adds a row to `RAW`. Hard validation, send limits, then the row gets `PENDING` and the person gets a confirmation link. Nothing goes to `CLEAN`. |
-| `doPost` `get_submission`                                           | `submission-confirmation.test.js` | `/membership/confirm` reads the submitted data by token. Read-only.                                                                                          |
-| `doPost` `confirm_submission`                                       | `submission-confirmation.test.js` | The person clicks "Confirmar". The row gets `CONFIRMED`, is upserted into `CLEAN`, and earlier `UNMATCHED_NO_USER` payments are matched.                     |
-| `onEdit` (sheet `RAW`) → `handle_onEditRAW`                         | `test_userEditsRAW`               | Human edits/pastes data in `RAW`; processes the row at once (no confirmation) and updates/inserts in `CLEAN`.                                                |
-| `onEdit` (sheet `CLEAN`) → `handle_onEditCLEAN`                     | `test_userEditsCLEAN`             | Human edits `CLEAN`; change is logged only.                                                                                                                  |
-| `onEdit` (sheet `PAYMENTS`) → `handle_onEditPAYMENTS`               | `test_userEditsPAYMENTS`          | Human edits `PAYMENTS`; logged and ignored to prevent manual cascades.                                                                                       |
-| `onChange` (remove row `RAW`) → `handle_sheetStructureChanged`      | –                                 | Logs that a RAW row was deleted and by whom.                                                                                                                 |
-| `onChange` (remove row `CLEAN`) → `handle_sheetStructureChanged`    | –                                 | Logs that a CLEAN row was deleted and by whom.                                                                                                               |
-| `onChange` (remove row `PAYMENTS`) → `handle_sheetStructureChanged` | –                                 | Logs that a PAYMENTS row was deleted and by whom.                                                                                                            |
-| `onNewMemberships` → `handle_scheduledPaymentScan`                  | `test_paymentScanRuns`            | Time-driven scan pulls payment emails, appends to `PAYMENTS`, and launches the onboarding cascade.                                                           |
+| Real Event                                                          | Test                              | Description                                                                                                                                                    |
+| ------------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onFormSubmit` → `handle_formIsSubmitted`                           | `submission-confirmation.test.js` | Google Form adds a row to `RAW`. Hard validation, send limits, then the row gets `PENDING` and the person gets a confirmation link. Nothing goes to `CLEAN`.   |
+| `doPost` `get_submission`                                           | `submission-confirmation.test.js` | `/membership/confirm` reads the submitted data by token. Read-only.                                                                                            |
+| `doPost` `confirm_submission`                                       | `submission-confirmation.test.js` | The person clicks "Confirmar". The row gets `CONFIRMED`, and a one-off trigger is scheduled. The call does not wait for `CLEAN`.                               |
+| `onConfirmedSubmissions` → `handle_confirmedSubmissions`            | `submission-confirmation.test.js` | One-off trigger. Each `CONFIRMED` row with no `processed_at` is upserted into `CLEAN`, and earlier `UNMATCHED_NO_USER` payments are matched.                   |
+| `onEdit` (sheet `RAW`) → `handle_onEditRAW`                         | `test_userEditsRAW`               | Human edits/pastes data in `RAW`; processes the row at once (no confirmation) and updates/inserts in `CLEAN`.                                                  |
+| `onEdit` (sheet `CLEAN`) → `handle_onEditCLEAN`                     | `test_userEditsCLEAN`             | Human edits `CLEAN`; change is logged only.                                                                                                                    |
+| `onEdit` (sheet `PAYMENTS`) → `handle_onEditPAYMENTS`               | `test_userEditsPAYMENTS`          | Human edits `PAYMENTS`; logged and ignored to prevent manual cascades.                                                                                         |
+| `onChange` (remove row `RAW`) → `handle_sheetStructureChanged`      | –                                 | Logs that a RAW row was deleted and by whom.                                                                                                                   |
+| `onChange` (remove row `CLEAN`) → `handle_sheetStructureChanged`    | –                                 | Logs that a CLEAN row was deleted and by whom.                                                                                                                 |
+| `onChange` (remove row `PAYMENTS`) → `handle_sheetStructureChanged` | –                                 | Logs that a PAYMENTS row was deleted and by whom.                                                                                                              |
+| `onNewMemberships` → `handle_scheduledPaymentScan`                  | `test_paymentScanRuns`            | Time-driven scan pulls payment emails, appends to `PAYMENTS`, and launches the onboarding cascade. Then it processes the confirmed rows that a trigger missed. |
 
 | Symbol                                                                                                                   | Description       |
 | ------------------------------------------------------------------------------------------------------------------------ | ----------------- |
@@ -145,11 +146,13 @@ flowchart TD
 
 1. Deploy the website first. The page `/membership/confirm` must exist before the first confirmation email goes out.
 2. ⚠️ Paste `appsscript/CreateUser.js` into the Apps Script editor. Redeploy the web app as a new version of the same deployment, so the URL stays the same.
-3. Confirm one test submission end to end before you announce the change. If the confirmation returns an error, read the Apps Script execution log for 'No lock available' or the script-lock fallback line.
-4. Submit the form with a test email. Check that RAW gets `PENDING` and the four `confirm_*` columns, and that CLEAN does not change.
-5. Open the link. Check that the address bar shows no token, and that the page shows the data.
-6. Check the response headers of `/membership/confirm` (for example with `curl -I`). `Cache-Control` must contain `no-store`, and `Referrer-Policy` must be `no-referrer`. Next.js may override headers on a statically prerendered page, so check this on the deployed site.
+3. The script now creates triggers (`ScriptApp`). Run `manual_authorizeTriggers` once in the editor and accept the permission prompt. The deploy does not ask for it.
+4. Submit the form with a test email. Check that RAW gets `PENDING` and the `confirm_*` and `processed_at` columns, and that CLEAN does not change.
+5. Open the link. Check that the address bar shows no token, and that the page shows the data and the field labels.
+6. Check the response headers of `/membership/confirm` on the deployed site (for example with `curl -I`). `Cache-Control` must contain `no-store`, and `Referrer-Policy` must be `no-referrer`.
 7. In the browser DevTools, check the Google Analytics `collect` request. Its `dl` parameter must not contain the token.
-8. Click "Confirmar". Check that RAW gets `CONFIRMED` and CLEAN has the row.
-9. Click the link again. Check the "ya fue confirmado" message.
-10. Test a payment made before the confirmation. Check that the confirmation matches it.
+8. Click "Confirmar". The answer must come in a few seconds. Check that RAW gets `CONFIRMED`.
+9. Wait a minute. Check that RAW gets `processed_at`, that CLEAN has the row, and that the execution log shows one `onConfirmedSubmissions` run.
+10. If a step fails, read the Apps Script execution log for 'No lock available', the script-lock fallback line, or 'not scheduled'.
+11. Click the link again. Check the "ya fue confirmado" message.
+12. Test a payment made before the confirmation. Check that the background run matches it.

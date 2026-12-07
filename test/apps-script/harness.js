@@ -188,6 +188,30 @@ function loadCreateUser({ properties = {} } = {}) {
     }),
   }
   const Logger = { log: (m) => logs.push(String(m)), getLog: () => logs.join('\n') }
+  // Project triggers. A trigger is { handler, afterMs }.
+  const triggers = []
+  const scriptApp = {
+    newTrigger: jest.fn((handler) => {
+      const trigger = { handler, afterMs: null, getHandlerFunction: () => handler }
+      const builder = {
+        timeBased: () => builder,
+        after: (ms) => {
+          trigger.afterMs = ms
+          return builder
+        },
+        create: () => {
+          triggers.push(trigger)
+          return trigger
+        },
+      }
+      return builder
+    }),
+    getProjectTriggers: jest.fn(() => triggers.slice()),
+    deleteTrigger: jest.fn((trigger) => {
+      const index = triggers.indexOf(trigger)
+      if (index !== -1) triggers.splice(index, 1)
+    }),
+  }
 
   const ctx = {
     console,
@@ -212,6 +236,7 @@ function loadCreateUser({ properties = {} } = {}) {
     utilities,
     lockService,
     propertiesService,
+    scriptApp,
     spreadsheetApp: { openById: jest.fn() },
     workspaceDirectory: {},
     driveApp: {},
@@ -224,7 +249,7 @@ function loadCreateUser({ properties = {} } = {}) {
     SPREADSHEET_ID: 'sheet-id',
   }
   ctx.setupServices(services)
-  return { ctx, services, sent, logs, lock, lockService, props }
+  return { ctx, services, sent, logs, lock, lockService, props, scriptApp, triggers }
 }
 
 module.exports = {

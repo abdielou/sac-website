@@ -404,6 +404,14 @@ function getMembershipStatusForMember(input, options) {
 // #region Manual Overrides
 let MANUAL_OVERRIDE_RANGE = '' // Manual override range, e.g. '5-15'
 
+// Run once in the editor after a deploy. The editor finds OAuth scopes only in
+// direct calls, and the rest of the script reaches ScriptApp through a variable.
+// This direct call makes the editor ask for the trigger permission.
+function manual_authorizeTriggers() {
+  const triggers = ScriptApp.getProjectTriggers()
+  Logger.log(`Trigger permission granted. The project has ${triggers.length} triggers.`)
+}
+
 function manual_sendTestEmail() {
   setupServices({})
   // Use a template that delivers to NOTIFICATION_EMAIL to test lazy loading
@@ -1193,6 +1201,7 @@ let driveApp
 let utilities
 let documentApp
 let lockService
+let scriptApp
 let propertiesService
 let spreadsheetApp
 const EMAIL_FILTER_SENDER = 'finance@sociedadastronomia.com'
@@ -1212,7 +1221,7 @@ const MANUAL_PAYMENT_TYPE = Object.freeze({
 })
 // Confirmation of form submissions. See
 // docs/superpowers/specs/2026-12-04-form-submission-confirmation-design.md
-const CONFIRM_LINK_BASE = 'https://sociedadastronomia.com/membership/confirm'
+const CONFIRM_LINK_BASE = 'https://www.sociedadastronomia.com/membership/confirm'
 const CONFIRM_LINK_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 const CONFIRM_LIMIT_PER_EMAIL = 3
 const CONFIRM_LIMIT_GLOBAL = 50
@@ -1228,7 +1237,16 @@ const CONFIRM_STATUS = Object.freeze({
   INVALID: 'INVALID',
   RATE_LIMITED: 'RATE_LIMITED',
 })
-const CONFIRM_COLUMNS = ['confirm_status', 'confirm_token_hash', 'confirm_sent_at', 'confirmed_at']
+const CONFIRM_COLUMNS = [
+  'confirm_status',
+  'confirm_token_hash',
+  'confirm_sent_at',
+  'confirmed_at',
+  'processed_at',
+]
+// The one-off trigger that processes confirmed rows after the confirm call returns.
+const CONFIRMED_SUBMISSIONS_HANDLER = 'onConfirmedSubmissions'
+const CONFIRMED_SUBMISSIONS_DELAY_MS = 1000
 const RAW_EMAIL_COLUMN = 6 // Same fixed position that extractUserData uses
 // #endregion
 
@@ -1241,6 +1259,7 @@ function setupServices(services) {
   utilities = services.utilities || Utilities
   documentApp = services.documentApp || DocumentApp
   lockService = services.lockService || LockService
+  scriptApp = services.scriptApp || ScriptApp
   propertiesService = services.propertiesService || PropertiesService
   spreadsheetApp = services.spreadsheetApp || SpreadsheetApp
   if (typeof services.NOTIFICATION_EMAIL === 'string') {
@@ -1750,6 +1769,14 @@ function onNewMemberships(e) {
   handle_scheduledPaymentScan(e, {})
 }
 
+function onConfirmedSubmissions(e) {
+  if (MAINTENANCE_MODE) {
+    Logger.log('Maintenance mode active: onConfirmedSubmissions halted')
+    return
+  }
+  handle_confirmedSubmissions(e, {})
+}
+
 function onChange(e) {
   if (MAINTENANCE_MODE) {
     Logger.log('Maintenance mode active: onChange halted')
@@ -1815,6 +1842,29 @@ function handle_onEditPAYMENTS(e, services) {
 function handle_scheduledPaymentScan(e, services) {
   setupServices(services || {})
   handleNewMemberships(e)
+  // Safety net: process the confirmed rows that a failed trigger left behind.
+  try {
+    processConfirmedSubmissions(spreadsheetApp.openById(SPREADSHEET_ID))
+  } catch (error) {
+    logger.log(`Confirmed submissions not processed by the daily scan: ${error.message}`)
+  }
+}
+
+// Runs from the one-off trigger that confirmSubmission schedules.
+function handle_confirmedSubmissions(e, services) {
+  setupServices(services || {})
+  try {
+    // Delete the trigger before the scan. A confirmation after this point
+    // schedules a new trigger, so no confirmed row waits for the daily scan.
+    scriptApp
+      .getProjectTriggers()
+      .filter((trigger) => trigger.getHandlerFunction() === CONFIRMED_SUBMISSIONS_HANDLER)
+      .forEach((trigger) => scriptApp.deleteTrigger(trigger))
+    processConfirmedSubmissions(spreadsheetApp.openById(SPREADSHEET_ID))
+  } catch (error) {
+    logger.log(`Error in handle_confirmedSubmissions: ${error.message}`)
+    sendTemplatedEmail('CONFIRMED_SUBMISSIONS_RUN_FAILURE', { error: error.message })
+  }
 }
 
 function routeOnEdit(e) {
@@ -3479,29 +3529,75 @@ function confirmSubmission(spreadsheet, token) {
 
     setCell(columns.confirm_status, CONFIRM_STATUS.CONFIRMED)
     setCell(columns.confirmed_at, new Date())
-
-    let result
-    try {
-      result = processRawRow(spreadsheet, rawSheet, found.row)
-    } catch (error) {
-      result = { success: false, error: error.message }
-    }
-    if (!result.success) {
-      setCell(columns.confirm_status, CONFIRM_STATUS.CONFIRMED_FAILED)
-      sendTemplatedEmail('SUBMISSION_PROCESSING_FAILURE', { row: found.row, error: result.error })
-      return { status: 'error' }
-    }
-
-    try {
-      rematchUnmatchedPayments(spreadsheet, result.row)
-    } catch (error) {
-      logger.log(`Payment rematch failed for RAW row ${found.row}: ${error.message}`)
-      sendTemplatedEmail('PAYMENT_REMATCH_FAILURE', { row: found.row, error: error.message })
-    }
+    // The CLEAN upsert and the payment rematch can take minutes. Do them after
+    // this call returns, so the member does not wait for them.
+    scheduleConfirmedProcessing()
     return { status: 'confirmed' }
   } finally {
     lock.releaseLock()
   }
+}
+
+// A failed schedule must not fail the confirmation: the daily scan processes the row.
+function scheduleConfirmedProcessing() {
+  try {
+    const waiting = scriptApp
+      .getProjectTriggers()
+      .some((trigger) => trigger.getHandlerFunction() === CONFIRMED_SUBMISSIONS_HANDLER)
+    if (waiting) return
+    scriptApp
+      .newTrigger(CONFIRMED_SUBMISSIONS_HANDLER)
+      .timeBased()
+      .after(CONFIRMED_SUBMISSIONS_DELAY_MS)
+      .create()
+  } catch (error) {
+    logger.log(`Confirmed submission processing not scheduled: ${error.message}`)
+  }
+}
+
+// Processes each CONFIRMED row with no processed_at: CLEAN upsert, then the
+// payment rematch. A crash leaves the row for the next run.
+function processConfirmedSubmissions(spreadsheet) {
+  const lock = getConfirmationLock()
+  lock.waitLock(30000)
+  try {
+    const rawSheet = spreadsheet.getSheetByName('RAW')
+    const columns = ensureRawConfirmColumns(rawSheet)
+    const data = rawSheet.getDataRange().getValues()
+    let processed = 0
+    for (let i = 1; i < data.length; i++) {
+      const status = String(data[i][columns.confirm_status - 1] || '').trim()
+      const processedAt = data[i][columns.processed_at - 1]
+      if (status !== CONFIRM_STATUS.CONFIRMED || processedAt) continue
+      processConfirmedRow(spreadsheet, rawSheet, columns, i + 1)
+      processed++
+    }
+    return { processed }
+  } finally {
+    lock.releaseLock()
+  }
+}
+
+function processConfirmedRow(spreadsheet, rawSheet, columns, row) {
+  const setCell = (column, value) => rawSheet.getRange(row, column).setValue(value)
+  let result
+  try {
+    result = processRawRow(spreadsheet, rawSheet, row)
+  } catch (error) {
+    result = { success: false, error: error.message }
+  }
+  if (!result.success) {
+    setCell(columns.confirm_status, CONFIRM_STATUS.CONFIRMED_FAILED)
+    sendTemplatedEmail('SUBMISSION_PROCESSING_FAILURE', { row, error: result.error })
+    return
+  }
+  try {
+    rematchUnmatchedPayments(spreadsheet, result.row)
+  } catch (error) {
+    logger.log(`Payment rematch failed for RAW row ${row}: ${error.message}`)
+    sendTemplatedEmail('PAYMENT_REMATCH_FAILURE', { row, error: error.message })
+  }
+  setCell(columns.processed_at, new Date())
 }
 
 // After a confirmation, match the payments that arrived before the member was in
@@ -3533,6 +3629,9 @@ function rematchUnmatchedPayments(spreadsheet, cleanRow) {
   const amountIndex = findHeaderColumnIndex(headers, ['amount', 'monto', 'cantidad'])
   if (statusIndex === -1) return { matched: 0 }
 
+  // Read CLEAN once. A read per lookup took minutes with hundreds of
+  // unmatched payments.
+  const cleanData = cleanSheet.getDataRange().getValues()
   let matched = 0
   for (let i = 1; i < payments.length; i++) {
     if (String(payments[i][statusIndex] || '').trim() !== 'UNMATCHED_NO_USER') continue
@@ -3542,10 +3641,10 @@ function rematchUnmatchedPayments(spreadsheet, cleanRow) {
     // Resolve the CLEAN row like the payment scan, so the cascade picks the same row.
     let resolvedRow = -1
     if (cleanEmailIndex !== -1 && paymentEmail) {
-      resolvedRow = findMatchingEmailRow(cleanSheet, cleanEmailIndex, paymentEmail)
+      resolvedRow = findEmailRowInData(cleanData, cleanEmailIndex, paymentEmail)
     }
     if (resolvedRow === -1 && cleanPhoneIndex !== -1 && paymentPhone) {
-      resolvedRow = findMatchingPhoneRow(cleanSheet, cleanPhoneIndex, paymentPhone)
+      resolvedRow = findPhoneRowInData(cleanData, cleanPhoneIndex, paymentPhone)
     }
     if (resolvedRow !== cleanRow) continue
 
@@ -3870,9 +3969,12 @@ function setCleanDataStatus(spreadsheet, targetRow, statusValue) {
 
 function findMatchingEmailRow(sheet, emailColIndex, emailToMatch) {
   if (!emailToMatch) return -1
+  return findEmailRowInData(sheet.getDataRange().getValues(), emailColIndex, emailToMatch)
+}
 
-  // Get all data from the sheet
-  const data = sheet.getDataRange().getValues()
+// Same lookup as findMatchingEmailRow, on values already read.
+function findEmailRowInData(data, emailColIndex, emailToMatch) {
+  if (!emailToMatch) return -1
 
   // Skip header row, search for matching email
   for (let i = 1; i < data.length; i++) {
@@ -3889,8 +3991,12 @@ function findMatchingEmailRow(sheet, emailColIndex, emailToMatch) {
 
 function findMatchingPhoneRow(sheet, phoneColIndex, phoneToMatch) {
   if (!phoneToMatch) return -1
+  return findPhoneRowInData(sheet.getDataRange().getValues(), phoneColIndex, phoneToMatch)
+}
 
-  const data = sheet.getDataRange().getValues()
+// Same lookup as findMatchingPhoneRow, on values already read.
+function findPhoneRowInData(data, phoneColIndex, phoneToMatch) {
+  if (!phoneToMatch) return -1
 
   for (let i = 1; i < data.length; i++) {
     const rowPhone = normalizePhone(data[i][phoneColIndex])
@@ -4308,6 +4414,15 @@ const EMAIL_TEMPLATES = {
       `A member confirmed RAW row ${data.row}, but the processing failed.\n` +
       `Error: ${data.error}\n\n` +
       `The row status is CONFIRMED_FAILED. Fix the cause, then edit the row in RAW to process it.`,
+  },
+  CONFIRMED_SUBMISSIONS_RUN_FAILURE: {
+    to: NOTIFICATION_EMAIL,
+    subject: 'Confirmed form submissions not processed',
+    bodyGenerator: (data) =>
+      `The background run for confirmed form submissions failed.\n` +
+      `Error: ${data.error}\n\n` +
+      `The confirmed rows keep the status CONFIRMED with no processed_at. ` +
+      `The daily payment scan tries them again.`,
   },
   PAYMENT_REMATCH_FAILURE: {
     to: NOTIFICATION_EMAIL,
