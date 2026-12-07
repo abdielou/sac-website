@@ -159,7 +159,51 @@ describe('startSubmissionConfirmation', () => {
   })
 })
 
+describe('startSubmissionConfirmation lock', () => {
+  it('takes the document lock and releases it', () => {
+    const { ctx, lock, lockService } = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow()] })
+
+    submit(ctx, wb, 2)
+
+    expect(lockService.getDocumentLock).toHaveBeenCalled()
+    expect(lockService.getScriptLock).not.toHaveBeenCalled()
+    expect(lock.waitLock).toHaveBeenCalledWith(30000)
+    expect(lock.releaseLock).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases the lock when an inner step throws', () => {
+    const { ctx, lock } = loadCreateUser()
+    const wb = makeWorkbook({ raw: [rawRow()] })
+    wb.raw.getDataRange = () => {
+      throw new Error('boom')
+    }
+
+    expect(() => submit(ctx, wb, 2)).toThrow('boom')
+    expect(lock.releaseLock).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('handle_formIsSubmitted', () => {
+  it('emails the admins when the submit flow throws', () => {
+    const { ctx, services, lock, sent } = loadCreateUser()
+    lock.waitLock.mockImplementation(() => {
+      throw new Error('lock timeout')
+    })
+    const wb = makeWorkbook({ raw: [rawRow()] })
+
+    expect(() =>
+      ctx.handle_formIsSubmitted(
+        { source: wb.spreadsheet, range: wb.raw.getRange(2, 1, 1, RAW_HEADERS.length) },
+        services
+      )
+    ).not.toThrow()
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0].to).toBe('admin@example.com')
+    expect(sent[0].body).toContain('lock timeout')
+  })
+
   it('starts the confirmation and writes nothing to CLEAN', () => {
     const { ctx, services, sent } = loadCreateUser()
     const wb = makeWorkbook({ raw: [rawRow()] })

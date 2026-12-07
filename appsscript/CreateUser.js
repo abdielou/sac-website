@@ -1745,6 +1745,11 @@ function handle_formIsSubmitted(e, services) {
     return startSubmissionConfirmation(e.source, e.range.getSheet(), e.range.getRow())
   } catch (error) {
     logger.log(`Error in startSubmissionConfirmation: ${error.message}`)
+    // sendTemplatedEmail catches its own errors, so this cannot throw.
+    sendTemplatedEmail('SUBMISSION_CONFIRMATION_SEND_FAILURE', {
+      row: e && e.range ? e.range.getRow() : 'unknown',
+      error: error.message,
+    })
   }
 }
 
@@ -3207,6 +3212,18 @@ function notifyConfirmLimitReached(nowMs) {
 
 // Form trigger path: keep the row in RAW and email a confirmation link.
 function startSubmissionConfirmation(spreadsheet, rawSheet, row) {
+  // The document lock serializes the limit check and the writes. The script lock
+  // is not used: the payment scan holds it for minutes.
+  const lock = lockService.getDocumentLock()
+  lock.waitLock(30000)
+  try {
+    return startSubmissionConfirmationLocked(spreadsheet, rawSheet, row)
+  } finally {
+    lock.releaseLock()
+  }
+}
+
+function startSubmissionConfirmationLocked(spreadsheet, rawSheet, row) {
   const columns = ensureRawConfirmColumns(rawSheet)
   const setStatus = (targetRow, status) =>
     rawSheet.getRange(targetRow, columns.confirm_status).setValue(status)
