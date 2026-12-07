@@ -2111,6 +2111,20 @@ function insertPaymentRecord(paymentsSheet, paymentData) {
   paymentsSheet.appendRow(newRow)
 }
 
+// True only if the address domain is `domain` or a subdomain of it.
+// "info@evertecinc.com.attacker.net" and "info@notevertecinc.com" are refused.
+function senderDomainMatches(sender, domain) {
+  const text = String(sender || '')
+    .trim()
+    .toLowerCase()
+  const angle = text.match(/<([^>]+)>/)
+  const address = angle ? angle[1].trim() : text
+  const at = address.lastIndexOf('@')
+  if (at === -1) return false
+  const host = address.slice(at + 1)
+  return host === domain || host.endsWith('.' + domain)
+}
+
 function detectPaymentService(msg) {
   const subject = msg.getSubject().toLowerCase()
   const raw = msg.getRawContent()
@@ -2122,7 +2136,7 @@ function detectPaymentService(msg) {
 
   // PayPal: verify both subject AND sender (service@paypal.com)
   if (subject.includes('payment received from')) {
-    if (original_sender.includes('paypal.com')) {
+    if (senderDomainMatches(original_sender, 'paypal.com')) {
       return 'paypal'
     }
     // Subject matches but sender doesn't - potential spoofing attempt
@@ -2134,7 +2148,7 @@ function detectPaymentService(msg) {
 
   // PayPal donation notification
   if (subject.includes('notification of donation received')) {
-    if (original_sender.includes('paypal.com')) {
+    if (senderDomainMatches(original_sender, 'paypal.com')) {
       return 'paypal_donation'
     }
     logger.log(
@@ -2146,7 +2160,7 @@ function detectPaymentService(msg) {
   // ATH Movil: verify both subject AND sender (info@notifications.evertecinc.com)
   // Support both English ("paid") and Spanish ("pagó" / "pago") subject formats
   if (subject.includes('paid') || subject.includes('pagó') || subject.includes('pago')) {
-    if (original_sender.includes('evertecinc.com')) {
+    if (senderDomainMatches(original_sender, 'evertecinc.com')) {
       return 'ath_movil'
     }
     // Subject matches but sender doesn't - potential spoofing attempt
