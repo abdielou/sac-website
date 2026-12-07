@@ -145,10 +145,11 @@ flowchart TD
 
 1. Deploy the website first. The page `/membership/confirm` must exist before the first confirmation email goes out.
 2. ⚠️ Paste `appsscript/CreateUser.js` into the Apps Script editor. Redeploy the web app as a new version of the same deployment, so the URL stays the same.
-3. Submit the form with a test email. Check that RAW gets `PENDING` and the four `confirm_*` columns, and that CLEAN does not change.
-4. Open the link. Check that the address bar shows no token, and that the page shows the data.
-5. Check the response headers of `/membership/confirm` (for example with `curl -I`). `Cache-Control` must contain `no-store`, and `Referrer-Policy` must be `no-referrer`. Next.js may override headers on a statically prerendered page, so check this on the deployed site.
-6. In the browser DevTools, check the Google Analytics `collect` request. Its `dl` parameter must not contain the token.
-7. Click "Confirmar". Check that RAW gets `CONFIRMED` and CLEAN has the row.
-8. Click the link again. Check the "ya fue confirmado" message.
-9. Test a payment made before the confirmation. Check that the confirmation matches it.
+3. Confirm one test submission end to end before you announce the change. If the confirmation returns an error, read the Apps Script execution log for 'No lock available' or the script-lock fallback line.
+4. Submit the form with a test email. Check that RAW gets `PENDING` and the four `confirm_*` columns, and that CLEAN does not change.
+5. Open the link. Check that the address bar shows no token, and that the page shows the data.
+6. Check the response headers of `/membership/confirm` (for example with `curl -I`). `Cache-Control` must contain `no-store`, and `Referrer-Policy` must be `no-referrer`. Next.js may override headers on a statically prerendered page, so check this on the deployed site.
+7. In the browser DevTools, check the Google Analytics `collect` request. Its `dl` parameter must not contain the token.
+8. Click "Confirmar". Check that RAW gets `CONFIRMED` and CLEAN has the row.
+9. Click the link again. Check the "ya fue confirmado" message.
+10. Test a payment made before the confirmation. Check that the confirmation matches it.
