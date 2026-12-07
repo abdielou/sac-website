@@ -29,13 +29,21 @@ const reply = (status, body) =>
 let container
 let root
 
-async function renderAt(url) {
+async function renderAt(url, { strict = false } = {}) {
   window.history.replaceState(null, '', url)
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
   await act(async () => {
-    root.render(<ConfirmContent />)
+    root.render(
+      strict ? (
+        <React.StrictMode>
+          <ConfirmContent />
+        </React.StrictMode>
+      ) : (
+        <ConfirmContent />
+      )
+    )
   })
   await act(async () => {})
 }
@@ -117,5 +125,54 @@ describe('ConfirmContent', () => {
     global.fetch = jest.fn(() => reply(502, { status: 'unavailable' }))
     await renderAt(`/membership/confirm#token=${TOKEN}`)
     expect(container.textContent).toContain(MESSAGES.unavailable.title)
+  })
+
+  it('survives StrictMode double effects: one fetch, never shows not_found', async () => {
+    let resolveFetch
+    global.fetch = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = () =>
+            resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({ status: 'pending', submission: SUBMISSION }),
+            })
+        })
+    )
+    await renderAt(`/membership/confirm#token=${TOKEN}`, { strict: true })
+    // Before the fetch resolves, the page must still be loading.
+    expect(container.textContent).not.toContain(MESSAGES.not_found.title)
+    expect(container.textContent).toContain('Cargando')
+    await act(async () => {
+      resolveFetch()
+    })
+    await act(async () => {})
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(container.textContent).not.toContain(MESSAGES.not_found.title)
+    expect(container.textContent).toContain('Ana M Rivera Soto')
+    expect(container.querySelector('button').textContent).toBe('Confirmar')
+  })
+
+  it('shows unavailable when the request rejects', async () => {
+    global.fetch = jest.fn(() => Promise.reject(new Error('network')))
+    await renderAt(`/membership/confirm#token=${TOKEN}`)
+    expect(container.textContent).toContain(MESSAGES.unavailable.title)
+    expect(container.querySelector('button')).toBeNull()
+  })
+
+  it('handles a non-JSON response body', async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError('Unexpected token <')
+        },
+      })
+    )
+    await renderAt(`/membership/confirm#token=${TOKEN}`)
+    expect(container.textContent).toContain(MESSAGES.unavailable.title)
+    expect(container.querySelector('button')).toBeNull()
   })
 })

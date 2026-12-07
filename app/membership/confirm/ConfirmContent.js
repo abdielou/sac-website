@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { isValidSubmissionToken } from '@/lib/submission-token'
 
@@ -61,8 +61,13 @@ function resultStatus(status) {
 export default function ConfirmContent() {
   const [token, setToken] = useState('')
   const [state, setState] = useState({ phase: 'loading' })
+  // StrictMode runs the effect twice in development. The first run clears the
+  // hash, so a second run must not read it again or fetch again.
+  const started = useRef(false)
 
   useEffect(() => {
+    if (started.current) return
+    started.current = true
     const found = readTokenFromHash(window.location.hash)
     // Keep the token out of the address bar, the history, and analytics.
     window.history.replaceState(null, '', window.location.pathname)
