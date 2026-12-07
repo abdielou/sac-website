@@ -229,6 +229,9 @@ describe('handle_formIsSubmitted', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0].to).toBe('admin@example.com')
     expect(sent[0].body).toContain('lock timeout')
+    expect(sent[0].subject).toBe('Form submission confirmation flow failed')
+    expect(sent[0].body).toContain('no confirmation status')
+    expect(sent[0].body).not.toContain('stays PENDING')
   })
 
   it('starts the confirmation and writes nothing to CLEAN', () => {

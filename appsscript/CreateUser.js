@@ -1765,7 +1765,7 @@ function handle_formIsSubmitted(e, services) {
   } catch (error) {
     logger.log(`Error in startSubmissionConfirmation: ${error.message}`)
     // sendTemplatedEmail catches its own errors, so this cannot throw.
-    sendTemplatedEmail('SUBMISSION_CONFIRMATION_SEND_FAILURE', {
+    sendTemplatedEmail('SUBMISSION_CONFIRMATION_FLOW_FAILURE', {
       row: e && e.range ? e.range.getRow() : 'unknown',
       error: error.message,
     })
@@ -4277,6 +4277,15 @@ const EMAIL_TEMPLATES = {
       `The confirmation email for RAW row ${data.row} was not sent.\n` +
       `Error: ${data.error}\n\n` +
       `The row stays PENDING. To process it without a confirmation, edit the row in RAW.`,
+  },
+  SUBMISSION_CONFIRMATION_FLOW_FAILURE: {
+    to: NOTIFICATION_EMAIL,
+    subject: 'Form submission confirmation flow failed',
+    bodyGenerator: (data) =>
+      `The confirmation flow for RAW row ${data.row} stopped with an error.\n` +
+      `Error: ${data.error}\n\n` +
+      `The row has no confirmation status and the member got no confirmation email.\n` +
+      `To process the row, run a manual reprocess of it, or ask the member to submit the form again.`,
   },
   SUBMISSION_CONFIRMATION_LIMIT_REACHED: {
     to: NOTIFICATION_EMAIL,
