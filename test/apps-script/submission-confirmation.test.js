@@ -283,6 +283,9 @@ describe('confirmSubmission', () => {
     const loaded = loadCreateUser()
     const wb = pendingWorkbook(loaded.ctx)
     const token = submitAndGetToken(loaded, wb)
+    // The submit step also takes the lock. Count only the confirm call.
+    loaded.lockService.getDocumentLock.mockClear()
+    loaded.lock.releaseLock.mockClear()
 
     const result = loaded.ctx.confirmSubmission(wb.spreadsheet, token)
 
@@ -291,9 +294,9 @@ describe('confirmSubmission', () => {
     expect(rawValue(wb.raw, 2, 'confirmed_at')).not.toBe('')
     expect(wb.clean.getLastRow()).toBe(2)
     expect(wb.clean.rows[1][CLEAN_HEADERS.indexOf('E-mail')]).toBe('ana@example.com')
-    expect(loaded.lockService.getDocumentLock).toHaveBeenCalled()
+    expect(loaded.lockService.getDocumentLock).toHaveBeenCalledTimes(1)
     expect(loaded.lockService.getScriptLock).not.toHaveBeenCalled()
-    expect(loaded.lock.releaseLock).toHaveBeenCalled()
+    expect(loaded.lock.releaseLock).toHaveBeenCalledTimes(1)
   })
 
   it('does not write CLEAN again on a second click', () => {
