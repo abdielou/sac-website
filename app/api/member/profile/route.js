@@ -1,4 +1,5 @@
 // app/api/member/profile/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { NextResponse, after } from 'next/server'
 import { getMemberByEmail, updateMemberProfile } from '../../../../lib/google-sheets'
@@ -60,7 +61,7 @@ export const GET = auth(async function GET(req) {
   } catch (error) {
     console.error('Error fetching member profile:', error)
     return NextResponse.json(
-      { error: 'Error al obtener perfil', details: error.message },
+      { error: 'Error al obtener perfil', details: errorDetails(error) },
       { status: 500 }
     )
   }
@@ -222,7 +223,7 @@ export const PUT = auth(async function PUT(req) {
   } catch (error) {
     console.error('Error updating member profile:', error)
     return NextResponse.json(
-      { error: 'Error al actualizar perfil', details: error.message },
+      { error: 'Error al actualizar perfil', details: errorDetails(error) },
       { status: 500 }
     )
   }

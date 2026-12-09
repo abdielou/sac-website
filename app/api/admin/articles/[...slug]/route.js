@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { revalidatePath } from 'next/cache'
 import { NextResponse } from 'next/server'
@@ -40,7 +41,7 @@ export const GET = auth(async function GET(req, { params }) {
     }
     console.error('Error fetching article:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }
@@ -90,7 +91,7 @@ export const PUT = auth(async function PUT(req, { params }) {
     }
     console.error('Error updating article:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }
@@ -134,7 +135,7 @@ export const DELETE = auth(async function DELETE(req, { params }) {
     }
     console.error('Error deleting article:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }

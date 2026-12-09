@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { revalidatePath } from 'next/cache'
 import { NextResponse } from 'next/server'
@@ -73,7 +74,7 @@ export const POST = auth(async function POST(req) {
     return NextResponse.json(
       {
         error: 'Error al revalidar',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: 500 }
     )

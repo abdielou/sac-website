@@ -1,4 +1,5 @@
 // app/api/admin/payments/[row]/classify/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../../auth'
 import { NextResponse } from 'next/server'
 import { classifyPayment } from '../../../../../../lib/google-sheets'
@@ -55,7 +56,7 @@ export const PUT = auth(async function PUT(req, { params }) {
     return NextResponse.json(
       {
         error: 'Error al clasificar pago',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: 500 }
     )

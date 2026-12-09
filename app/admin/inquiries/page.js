@@ -19,6 +19,7 @@ const COLUMNS = [
 
 const SENDER_REASON = {
   not_configured: 'falta configurar GMAIL_SENDER_LABEL',
+  gmail_error: 'error al leer el buzón',
 }
 
 /**
@@ -92,7 +93,7 @@ function EmailsContent() {
   const senderStatus = result?.senderStatus
   const senderNotice =
     senderStatus && !senderStatus.ok
-      ? `Remitentes no disponibles: ${SENDER_REASON[senderStatus.reason] ?? senderStatus.reason}`
+      ? `Remitentes no disponibles: ${SENDER_REASON[senderStatus.reason] ?? SENDER_REASON.gmail_error}`
       : null
 
   return (

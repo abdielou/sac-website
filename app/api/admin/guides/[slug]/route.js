@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import { getGuide, updateGuide, deleteGuide } from '@/lib/guides'
@@ -38,13 +39,13 @@ export const GET = auth(async function GET(req, { params }) {
   } catch (error) {
     if (error.message?.includes('not found')) {
       return NextResponse.json(
-        { error: 'Guia no encontrada', details: error.message },
+        { error: 'Guia no encontrada', details: errorDetails(error) },
         { status: 404 }
       )
     }
     console.error('Error fetching guide:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }
@@ -95,13 +96,13 @@ export const PUT = auth(async function PUT(req, { params }) {
   } catch (error) {
     if (error.message?.includes('not found')) {
       return NextResponse.json(
-        { error: 'Guia no encontrada', details: error.message },
+        { error: 'Guia no encontrada', details: errorDetails(error) },
         { status: 404 }
       )
     }
     console.error('Error updating guide:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }
@@ -136,13 +137,13 @@ export const DELETE = auth(async function DELETE(req, { params }) {
   } catch (error) {
     if (error.message?.includes('not found')) {
       return NextResponse.json(
-        { error: 'Guia no encontrada', details: error.message },
+        { error: 'Guia no encontrada', details: errorDetails(error) },
         { status: 404 }
       )
     }
     console.error('Error deleting guide:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }

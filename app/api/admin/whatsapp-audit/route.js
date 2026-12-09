@@ -1,4 +1,5 @@
 // app/api/admin/whatsapp-audit/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { NextResponse } from 'next/server'
 import { getMembers, normalizePhone } from '../../../../lib/google-sheets'
@@ -207,7 +208,7 @@ export const POST = auth(async function POST(req) {
     return NextResponse.json(
       {
         error: 'Error al procesar el archivo',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: 500 }
     )

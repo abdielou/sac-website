@@ -1,4 +1,5 @@
 // app/api/admin/create-workspace-account/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { NextResponse } from 'next/server'
 import { callAppsScript } from '../../../../lib/apps-script'
@@ -90,11 +91,12 @@ export const POST = auth(async function POST(req) {
       message: 'Creación de cuenta iniciada',
     })
   } catch (error) {
+    console.error('Error creating workspace account:', error)
     const isTimeout = error.name === 'AbortError'
     return NextResponse.json(
       {
         error: isTimeout ? 'Tiempo de espera agotado' : 'Error al crear cuenta de Workspace',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: isTimeout ? 504 : 500 }
     )

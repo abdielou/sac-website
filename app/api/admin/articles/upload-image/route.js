@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import { checkPermission } from '../../../../../lib/api-permissions'
@@ -44,7 +45,7 @@ export const POST = auth(async function POST(req) {
   } catch (error) {
     console.error('Error uploading image:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }

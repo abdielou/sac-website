@@ -1,4 +1,5 @@
 // app/api/admin/scan/status/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import { callAppsScript } from '../../../../../lib/apps-script'
@@ -21,8 +22,9 @@ export const GET = auth(async function GET(req) {
     const result = await callAppsScript(null, 'scan_status', {}, { timeout: 10000 })
     return NextResponse.json(result)
   } catch (error) {
+    console.error('Error reading scan status:', error)
     return NextResponse.json(
-      { error: 'Error al verificar estado', details: error.message },
+      { error: 'Error al verificar estado', details: errorDetails(error) },
       { status: 500 }
     )
   }

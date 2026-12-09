@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { NextResponse } from 'next/server'
 import { listGuides, getGuide } from '@/lib/guides'
 import { resolveGuideEntries } from '../guide-editions'
@@ -35,7 +36,7 @@ export async function GET(req) {
 
     console.error('Error fetching public guides:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }

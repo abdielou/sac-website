@@ -1,4 +1,5 @@
 // app/api/admin/refresh/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { NextResponse } from 'next/server'
 import { invalidateCache } from '../../../../lib/cache'
@@ -57,7 +58,7 @@ export const POST = auth(async function POST(req) {
     return NextResponse.json(
       {
         error: 'Error al invalidar cache',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: 500 }
     )

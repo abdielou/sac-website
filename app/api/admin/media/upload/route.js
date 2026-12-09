@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
@@ -112,7 +113,7 @@ export const POST = auth(async function POST(req) {
   } catch (error) {
     console.error('Error uploading video:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }

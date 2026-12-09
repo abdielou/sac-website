@@ -1,4 +1,5 @@
 // app/api/admin/members/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { NextResponse } from 'next/server'
 import { getMembers } from '../../../../lib/google-sheets'
@@ -100,7 +101,7 @@ export const GET = auth(async function GET(req) {
     return NextResponse.json(
       {
         error: 'Error al obtener miembros',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: 500 }
     )

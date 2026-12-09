@@ -1,4 +1,5 @@
 // app/api/admin/payments/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { NextResponse } from 'next/server'
 import { getPayments } from '../../../../lib/google-sheets'
@@ -122,7 +123,7 @@ export const GET = auth(async function GET(req) {
     return NextResponse.json(
       {
         error: 'Error al obtener pagos',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: 500 }
     )

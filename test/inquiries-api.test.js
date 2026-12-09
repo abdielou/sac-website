@@ -92,4 +92,22 @@ describe('GET /api/admin/inquiries', () => {
     expect(body.details).toBe('unauthorized_client')
     spy.mockRestore()
   })
+
+  test('sends no error details in production', async () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {})
+    const previous = process.env.NODE_ENV
+    process.env.NODE_ENV = 'production'
+    try {
+      getEmailAccountability.mockRejectedValue(new Error('<!DOCTYPE html><html>502</html>'))
+      const upstream = await (await GET(reqWith(ADMIN))).json()
+      expect(upstream).toEqual({ error: 'Error al leer el registro de correo' })
+
+      getEmailAccountability.mockRejectedValue(new GmailLogConfigError('EMAIL_GROUP_ADDRESS'))
+      const config = await (await GET(reqWith(ADMIN))).json()
+      expect(config).toEqual({ error: 'Falta configuración del registro de correo' })
+    } finally {
+      process.env.NODE_ENV = previous
+      spy.mockRestore()
+    }
+  })
 })

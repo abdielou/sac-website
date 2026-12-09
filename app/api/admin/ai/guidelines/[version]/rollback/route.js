@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../../../auth'
 import { NextResponse } from 'next/server'
 import { checkPermission } from '../../../../../../../lib/api-permissions'
@@ -40,7 +41,7 @@ export const POST = auth(async function POST(req, { params }) {
     return NextResponse.json(
       {
         error: 'Error al hacer rollback',
-        details: error.message || 'No se pudo restaurar la versión.',
+        details: errorDetails(error) || 'No se pudo restaurar la versión.',
       },
       { status: 500 }
     )

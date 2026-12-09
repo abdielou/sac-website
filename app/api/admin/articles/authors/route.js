@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import fs from 'fs'
@@ -45,7 +46,7 @@ export const GET = auth(async function GET(req) {
   } catch (error) {
     console.error('Error listing authors:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }

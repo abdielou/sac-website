@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import { mkdir, rm, readFile } from 'fs/promises'
@@ -133,7 +134,7 @@ export const POST = auth(async function POST(req) {
     return NextResponse.json(
       {
         error: 'No se pudo generar miniatura',
-        details: err instanceof Error ? err.message : String(err),
+        details: errorDetails(err),
       },
       { status: 500 }
     )

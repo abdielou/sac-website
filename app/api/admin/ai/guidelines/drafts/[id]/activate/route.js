@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../../../../auth'
 import { NextResponse } from 'next/server'
 import { checkPermission } from '../../../../../../../../lib/api-permissions'
@@ -65,7 +66,10 @@ export const POST = auth(async function POST(req, { params }) {
     }
     console.error('POST /api/admin/ai/guidelines/drafts/[id]/activate failed', error)
     return NextResponse.json(
-      { error: 'Error al activar', details: error.message || 'No se pudo activar la versión.' },
+      {
+        error: 'Error al activar',
+        details: errorDetails(error) || 'No se pudo activar la versión.',
+      },
       { status: 500 }
     )
   }

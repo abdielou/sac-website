@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { getMemberByEmail } from '../../../../lib/google-sheets'
 import { generateIdCardPdf } from '../../../../lib/id-card/generateIdCard'
@@ -65,7 +66,7 @@ export const GET = auth(async function GET(req) {
     return Response.json(
       {
         error: 'Error al generar tarjeta de identificacion',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: 500 }
     )

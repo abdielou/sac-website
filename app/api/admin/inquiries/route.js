@@ -1,4 +1,5 @@
 // app/api/admin/inquiries/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { NextResponse } from 'next/server'
 import { checkReadAccess } from '../../../../lib/api-permissions'
@@ -36,12 +37,12 @@ export const GET = auth(async function GET(req) {
     console.error('Error reading Gmail log events:', error)
     if (error instanceof GmailLogConfigError) {
       return NextResponse.json(
-        { error: 'Falta configuración del registro de correo', details: error.message },
+        { error: 'Falta configuración del registro de correo', details: errorDetails(error) },
         { status: 500 }
       )
     }
     return NextResponse.json(
-      { error: 'Error al leer el registro de correo', details: error.message },
+      { error: 'Error al leer el registro de correo', details: errorDetails(error) },
       { status: 502 }
     )
   }

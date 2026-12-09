@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import {
@@ -114,7 +115,7 @@ export const PUT = auth(async function PUT(req, { params }) {
   } catch (error) {
     console.error('Error updating media entry:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }
@@ -154,7 +155,7 @@ export const DELETE = auth(async function DELETE(req, { params }) {
   } catch (error) {
     console.error('Error deleting media entry:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }

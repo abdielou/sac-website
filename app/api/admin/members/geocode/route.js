@@ -1,4 +1,5 @@
 // app/api/admin/members/geocode/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import { getMembers } from '../../../../../lib/google-sheets'
@@ -41,7 +42,7 @@ export const POST = auth(async function POST(req) {
     return NextResponse.json(
       {
         error: 'Error al geocodificar miembros',
-        details: error.message,
+        details: errorDetails(error),
       },
       { status: 500 }
     )

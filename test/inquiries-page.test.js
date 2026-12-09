@@ -189,6 +189,15 @@ describe('InquiriesPage', () => {
     )
   })
 
+  test('never prints an unknown sender reason', () => {
+    useInquiries.mockReturnValue(
+      loaded(three, { senderStatus: { ok: false, reason: '<html>502 Bad Gateway</html>' } })
+    )
+    const html = renderToString(React.createElement(InquiriesPage))
+    expect(html).toContain('Remitentes no disponibles: error al leer el buzón')
+    expect(html).not.toContain('Bad Gateway')
+  })
+
   test('renders the error state on failure', () => {
     useInquiries.mockReturnValue({
       isPending: false,

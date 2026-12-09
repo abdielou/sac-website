@@ -1,4 +1,5 @@
 // app/api/admin/groups/sync/route.js
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../auth'
 import { NextResponse } from 'next/server'
 import { getMembers } from '../../../../../lib/google-sheets'
@@ -52,7 +53,7 @@ export const GET = auth(async function GET(req) {
   } catch (error) {
     console.error('Error building group sync preview:', error)
     return NextResponse.json(
-      { error: 'Error al comparar los grupos', details: error.message },
+      { error: 'Error al comparar los grupos', details: errorDetails(error) },
       { status: 500 }
     )
   }
@@ -130,7 +131,7 @@ export const POST = auth(async function POST(req) {
   } catch (error) {
     console.error('Error applying group sync:', error)
     return NextResponse.json(
-      { error: 'Error al aplicar los cambios', details: error.message },
+      { error: 'Error al aplicar los cambios', details: errorDetails(error) },
       { status: 500 }
     )
   }

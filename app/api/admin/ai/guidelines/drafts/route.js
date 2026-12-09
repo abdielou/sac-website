@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../../auth'
 import { NextResponse } from 'next/server'
 import { checkPermission } from '../../../../../../lib/api-permissions'
@@ -40,7 +41,7 @@ export const POST = auth(async function POST(req) {
     return NextResponse.json(
       {
         error: 'Error al crear borrador',
-        details: error.message || 'No se pudo crear el borrador.',
+        details: errorDetails(error) || 'No se pudo crear el borrador.',
       },
       { status: 500 }
     )

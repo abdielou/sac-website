@@ -276,7 +276,8 @@ describe('getEmailAccountability senders', () => {
     const { data } = await getEmailAccountability(true)
     expect(data.threads).toHaveLength(1)
     expect(data.threads[0].sender).toBeNull()
-    expect(data.senderStatus).toEqual({ ok: false, reason: 'unauthorized_client' })
+    // The error text stays in the server log. The page gets a code.
+    expect(data.senderStatus).toEqual({ ok: false, reason: 'gmail_error' })
     spy.mockRestore()
   })
 })

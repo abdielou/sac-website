@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../auth'
 import { NextResponse } from 'next/server'
 import { getMediaIndex, putMediaEntry } from '../../../../lib/media-s3'
@@ -93,7 +94,7 @@ export const GET = auth(async function GET(req) {
   } catch (error) {
     console.error('Error listing media:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }
@@ -189,7 +190,7 @@ export const POST = auth(async function POST(req) {
   } catch (error) {
     console.error('Error creating media entry:', error)
     return NextResponse.json(
-      { error: 'Error interno del servidor', details: error.message },
+      { error: 'Error interno del servidor', details: errorDetails(error) },
       { status: 500 }
     )
   }

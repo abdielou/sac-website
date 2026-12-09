@@ -1,3 +1,4 @@
+import { errorDetails } from '@/lib/api-error'
 import { auth } from '../../../../../../../auth'
 import { NextResponse } from 'next/server'
 import { checkPermission } from '../../../../../../../lib/api-permissions'
@@ -97,7 +98,7 @@ export const PUT = auth(async function PUT(req, { params }) {
     }
     console.error('PUT /api/admin/ai/guidelines/drafts/[id] failed', error)
     return NextResponse.json(
-      { error: 'Error al guardar borrador', details: error.message || 'No se pudo guardar.' },
+      { error: 'Error al guardar borrador', details: errorDetails(error) || 'No se pudo guardar.' },
       { status: 500 }
     )
   }
@@ -131,7 +132,10 @@ export const DELETE = auth(async function DELETE(req, { params }) {
     }
     console.error('DELETE /api/admin/ai/guidelines/drafts/[id] failed', error)
     return NextResponse.json(
-      { error: 'Error al descartar borrador', details: error.message || 'No se pudo descartar.' },
+      {
+        error: 'Error al descartar borrador',
+        details: errorDetails(error) || 'No se pudo descartar.',
+      },
       { status: 500 }
     )
   }
